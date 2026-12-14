@@ -81,7 +81,7 @@ responde que no existe ese atributo, sigue con el siguiente.
 
 ```bash
 tar -xzf vget-linux-x64.tar.gz
-install -Dm755 vget ~/.local/bin/vget
+sudo install -Dm755 vget /usr/local/bin/vget
 vget
 ```
 
