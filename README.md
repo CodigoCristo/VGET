@@ -188,3 +188,8 @@ con yt-dlp ni con los sitios que soporta.
 [FFmpeg](https://ffmpeg.org) ·
 [Deno](https://deno.com) ·
 [Ratatui](https://ratatui.rs)
+
+## Licencia
+
+[MIT](LICENSE): puedes usar, modificar y compartir VGET, conservando el aviso de
+autoría. yt-dlp, FFmpeg y Deno se descargan aparte y tienen sus propias licencias.

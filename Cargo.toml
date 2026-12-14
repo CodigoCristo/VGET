@@ -3,6 +3,8 @@ name = "vget"
 version = "0.1.0"
 edition = "2021"
 rust-version = "1.88"
+license = "MIT"
+repository = "https://github.com/CodigoCristo/VGET"
 
 [dependencies]
 arboard = { version = "3.7.0", default-features = false, features = ["wayland-data-control"] }
