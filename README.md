@@ -1,9 +1,6 @@
 <div align="center">
 
 <img src="logo_vget.png" alt="Logo de VGET" width="200">
-
-# VGET
-
 **Descarga videos y música de cualquier sitio, desde una terminal bonita.**
 
 Una interfaz en español para [yt-dlp](https://github.com/yt-dlp/yt-dlp),
