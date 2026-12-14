@@ -1,6 +1,6 @@
 <div align="center">
 
-<img src="assets/logo.png" alt="Logo de VGET" width="200">
+<img src="logo_vget.png" alt="Logo de VGET" width="200">
 
 # VGET
 
