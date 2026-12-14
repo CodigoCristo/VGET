@@ -4,6 +4,7 @@ mod container;
 mod folders;
 mod form;
 mod hw;
+mod i18n;
 mod media;
 mod playlist;
 mod probe;
@@ -15,6 +16,7 @@ mod theme;
 mod tools;
 mod ui;
 
+use crate::i18n::tf;
 use std::io::{self, stdout};
 use std::time::{Duration, Instant};
 
@@ -33,6 +35,7 @@ use app::App;
 const FRAME: Duration = Duration::from_millis(33);
 
 fn main() -> io::Result<()> {
+    i18n::set(&settings::get().language);
     // `vget tools`: revisa y actualiza las herramientas sin abrir la interfaz.
     if std::env::args().nth(1).as_deref() == Some("tools") {
         return check_tools();
@@ -100,7 +103,7 @@ fn run(terminal: &mut DefaultTerminal, app: &mut App) -> io::Result<()> {
 /// Muestra en texto lo mismo que la interfaz: versiones locales y descargas.
 fn check_tools() -> io::Result<()> {
     let dir = tools::tools_dir();
-    println!("Carpeta: {}", dir.display());
+    println!("{}", tf!("Carpeta: {0}", 0 = dir.display()));
     let mut last: std::collections::HashMap<&str, tools::Row> = std::collections::HashMap::new();
     tools::run(&dir, &mut |component, change| {
         let mut row = tools::Row {
@@ -115,10 +118,10 @@ fn check_tools() -> io::Result<()> {
         change(&mut row);
         let line = match &row.state {
             tools::State::Checking => None,
-            tools::State::UpToDate => Some(format!(
-                "✓ {} {} (última versión)",
-                component.label(),
-                row.local.as_deref().unwrap_or("?")
+            tools::State::UpToDate => Some(tf!(
+                "✓ {0} {1} (última versión)",
+                0 = component.label(),
+                1 = row.local.as_deref().unwrap_or("?")
             )),
             tools::State::Downloading { done, total } => {
                 // Solo cada 10 %.
@@ -137,11 +140,12 @@ fn check_tools() -> io::Result<()> {
                     )
                 })
             }
-            tools::State::Installing => Some(format!("… instalando {}", component.label())),
-            tools::State::Unverified(why) => Some(format!(
-                "! {} {} instalado, sin confirmar si es la última: {why}",
-                component.label(),
-                row.local.as_deref().unwrap_or("?")
+            tools::State::Installing => Some(tf!("… instalando {0}", 0 = component.label())),
+            tools::State::Unverified(why) => Some(tf!(
+                "! {0} {1} instalado, sin confirmar si es la última: {why}",
+                0 = component.label(),
+                1 = row.local.as_deref().unwrap_or("?"),
+                why = why
             )),
             tools::State::Failed(why) => Some(format!("✕ {}: {why}", component.label())),
         };

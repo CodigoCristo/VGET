@@ -1,6 +1,6 @@
 [package]
 name = "vget"
-version = "0.1.0"
+version = "0.2.0"
 edition = "2021"
 rust-version = "1.88"
 license = "MIT"
@@ -16,6 +16,8 @@ ratatui = "0.30"
 serde = { version = "1.0.230", features = ["derive"] }
 serde_json = "1.0.157"
 sha2 = "0.11"
+# Idioma del sistema en Linux, Windows y macOS
+sys-locale = "0.3"
 # Ancho real en pantalla (títulos en chino, coreano, emojis)
 unicode-width = "0.2"
 tar = "0.4.46"

@@ -1,6 +1,7 @@
 //! Selector de videos de una lista: tabla con casillas, búsqueda, orden y un
 //! mapa de la lista que muestra de un vistazo qué partes se van a bajar.
 
+use crate::i18n::{tf, tr};
 use ratatui::layout::{Position, Rect};
 use ratatui::style::{Color, Style, Stylize};
 use ratatui::text::{Line, Span};
@@ -29,7 +30,7 @@ pub fn draw(frame: &mut Frame, screen: Rect, app: &App, form: &Form) {
     let width = screen.width.saturating_sub(4).min(124);
     let height = (list.entries.len() as u16 + 8).clamp(12, screen.height.saturating_sub(4));
     draw_keys(frame, screen, picker);
-    let right = format!(" {} de {} ", list.count(), list.entries.len());
+    let right = tf!(" {0} de {1} ", 0 = list.count(), 1 = list.entries.len());
     let inner = popup(frame, screen, width, height, &form.title, right);
     app.hit(
         Rect::new(inner.x - 1, inner.y - 1, inner.width + 2, inner.height + 2),
@@ -63,9 +64,9 @@ pub fn draw(frame: &mut Frame, screen: Rect, app: &App, form: &Form) {
     let header = format!(
         "       {:>digits$}  {}{:>DURATION_W$}{:>VIEWS_W$}",
         "#",
-        fit("Título", title_w),
-        "Duración",
-        "Vistas",
+        fit(tr("Título"), title_w),
+        tr("Duración"),
+        tr("Vistas"),
     );
     frame.render_widget(
         Paragraph::new(header.fg(MUTED)),
@@ -77,7 +78,7 @@ pub fn draw(frame: &mut Frame, screen: Rect, app: &App, form: &Form) {
     let rows = usize::from(footer_y.saturating_sub(y + 1));
     if view.is_empty() {
         frame.render_widget(
-            Paragraph::new("   Ningún video coincide con la búsqueda".fg(MUTED)),
+            Paragraph::new(tr("   Ningún video coincide con la búsqueda").fg(MUTED)),
             Rect::new(inner.x, y, inner.width, 1),
         );
     }
@@ -110,7 +111,7 @@ pub fn draw(frame: &mut Frame, screen: Rect, app: &App, form: &Form) {
         let title = if entry.available {
             entry.title.clone()
         } else {
-            format!("{} · no disponible", entry.title)
+            tf!("{0} · no disponible", 0 = entry.title)
         };
         let mut title_span = Span::from(fit(&title, title_w)).fg(title_color);
         if on {
@@ -158,21 +159,21 @@ pub fn draw(frame: &mut Frame, screen: Rect, app: &App, form: &Form) {
 fn draw_keys(frame: &mut Frame, screen: Rect, picker: &Picker) {
     let keys: &[(&str, &str)] = if picker.searching {
         &[
-            ("Enter", "listo"),
-            ("Esc", "borrar búsqueda"),
-            ("↑↓", "mover"),
+            ("Enter", tr("listo")),
+            ("Esc", tr("borrar búsqueda")),
+            ("↑↓", tr("mover")),
         ]
     } else {
         &[
-            ("Espacio", "marcar"),
-            ("Enter", "listo"),
-            ("Esc", "deshacer"),
-            ("/", "buscar"),
-            ("a", "todos"),
-            ("n", "ninguno"),
-            ("i", "invertir"),
-            ("s", "ordenar"),
-            ("Shift+↑↓", "marcar tramo"),
+            (tr("Espacio"), tr("marcar")),
+            ("Enter", tr("listo")),
+            ("Esc", tr("deshacer")),
+            ("/", tr("buscar")),
+            ("a", tr("todos")),
+            ("n", tr("ninguno")),
+            ("i", tr("invertir")),
+            ("s", tr("ordenar")),
+            ("Shift+↑↓", tr("marcar tramo")),
         ]
     };
     let area = Rect::new(screen.x, screen.bottom().saturating_sub(1), screen.width, 1);
@@ -185,14 +186,14 @@ fn draw_keys(frame: &mut Frame, screen: Rect, picker: &Picker) {
 
 /// "Buscar: …" a la izquierda y el orden a la derecha.
 fn draw_search(frame: &mut Frame, area: Rect, picker: &Picker) {
-    let mut spans = vec![" Buscar: ".fg(MUTED)];
+    let mut spans = vec![tr(" Buscar: ").fg(MUTED)];
     if picker.filter.is_empty() && !picker.searching {
-        spans.push("presiona / para buscar por título, canal o número".fg(BORDER));
+        spans.push(tr("presiona / para buscar por título, canal o número").fg(BORDER));
     } else {
         spans.push(picker.filter.clone().fg(WHITE));
     }
     frame.render_widget(Paragraph::new(Line::from(spans)), area);
-    let sort = format!("Orden: {} ", picker.sort.label());
+    let sort = tf!("Orden: {0} ", 0 = picker.sort.label());
     let color = if picker.sort == Sort::List {
         MUTED
     } else {
@@ -245,23 +246,23 @@ fn draw_map(frame: &mut Frame, area: Rect, list: &Selection, view: &[usize], pic
 
 fn draw_footer(frame: &mut Frame, area: Rect, list: &Selection, picker: &Picker, shown: usize) {
     let (secs, unknown) = list.duration();
-    let mut parts = vec![format!("{} marcados", list.count())];
+    let mut parts = vec![tf!("{0} marcados", 0 = list.count())];
     if secs > 0.0 {
-        parts.push(format!(
-            "{}{} en total",
-            if unknown { "más de " } else { "" },
-            format_duration(secs)
+        parts.push(tf!(
+            "{0}{1} en total",
+            0 = if unknown { tr("más de ") } else { "" },
+            1 = format_duration(secs)
         ));
     }
     let hidden = list.entries.len() - list.available();
     if hidden > 0 {
-        parts.push(format!("{hidden} no disponibles"));
+        parts.push(tf!("{hidden} no disponibles", hidden = hidden));
     }
     if !picker.filter.is_empty() {
-        parts.push(format!("{shown} coinciden"));
+        parts.push(tf!("{shown} coinciden", shown = shown));
     }
     if list.partial {
-        parts.push(format!("primeros {} de la lista", list.entries.len()));
+        parts.push(tf!("primeros {0} de la lista", 0 = list.entries.len()));
     }
     frame.render_widget(
         Paragraph::new(format!(" {}", parts.join(" · ")).fg(TEXT)),

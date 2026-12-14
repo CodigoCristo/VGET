@@ -14,6 +14,7 @@
 mod install;
 mod sources;
 
+use crate::i18n::{tf, tr};
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
@@ -202,10 +203,10 @@ pub fn run(dir: &Path, update: Update) {
     let Some(platform) = platform else {
         for component in Component::ALL {
             update(component, &|row| {
-                row.state = State::Failed(format!(
-                    "No hay descargas para {} {}",
-                    std::env::consts::OS,
-                    std::env::consts::ARCH
+                row.state = State::Failed(tf!(
+                    "No hay descargas para {0} {1}",
+                    0 = std::env::consts::OS,
+                    1 = std::env::consts::ARCH
                 ))
             });
         }
@@ -220,7 +221,7 @@ pub fn run(dir: &Path, update: Update) {
             Err(error) => {
                 update(component, &|row| {
                     row.state = if row.local.is_some() {
-                        State::Unverified(format!("Sin conexión: {error}"))
+                        State::Unverified(tf!("Sin conexión: {error}", error = error))
                     } else {
                         State::Failed(error.clone())
                     }
@@ -254,13 +255,13 @@ pub fn run(dir: &Path, update: Update) {
                     row.state = if row.local.is_some() {
                         State::UpToDate
                     } else {
-                        State::Failed("Se instaló pero no responde".into())
+                        State::Failed(tr("Se instaló pero no responde").into())
                     };
                 });
             }
             Err(error) => update(component, &|row| {
                 row.state = if row.local.is_some() {
-                    State::Unverified(format!("No se pudo actualizar: {error}"))
+                    State::Unverified(tf!("No se pudo actualizar: {error}", error = error))
                 } else {
                     State::Failed(error.clone())
                 }

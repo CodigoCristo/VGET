@@ -10,6 +10,7 @@
 //! la GPU o el driver). La decodificación por hardware se prueba leyendo ese
 //! mismo clip con CUDA, D3D11VA, VAAPI o VideoToolbox.
 
+use crate::i18n::tr;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output, Stdio};
 use std::sync::{Arc, Mutex};
@@ -73,7 +74,7 @@ impl Provider {
         match self {
             Provider::Nvenc => "NVIDIA NVENC",
             Provider::Amf => "AMD AMF",
-            Provider::Vaapi => "VAAPI, AMD o Intel",
+            Provider::Vaapi => tr("VAAPI, AMD o Intel"),
             Provider::VideoToolbox => "Apple VideoToolbox",
         }
     }
@@ -248,7 +249,7 @@ pub fn snapshot(shared: &Shared) -> Info {
 
 fn detect(ffmpeg: Option<&Path>) -> Info {
     let Some(ffmpeg) = ffmpeg else {
-        return unavailable("Falta FFmpeg para revisar la GPU");
+        return unavailable(tr("Falta FFmpeg para revisar la GPU"));
     };
     let text = |args: &[&str]| {
         run(ffmpeg, args).map(|o| {
@@ -256,7 +257,7 @@ fn detect(ffmpeg: Option<&Path>) -> Info {
         })
     };
     let Some(encoders_list) = text(&["-hide_banner", "-encoders"]) else {
-        return unavailable("FFmpeg no respondió");
+        return unavailable(tr("FFmpeg no respondió"));
     };
     let mut info = detect_gpu(ffmpeg, &encoders_list, text);
     info.cpu = Codec::ALL
@@ -353,12 +354,12 @@ fn detect_gpu(
         }
     } else if compiled_any {
         unavailable(if cfg!(target_os = "macos") {
-            "VideoToolbox no respondió (en Mac con Intel puede no tener calidad constante)"
+            tr("VideoToolbox no respondió (en Mac con Intel puede no tener calidad constante)")
         } else {
-            "No se encontró una GPU que FFmpeg pueda usar; revisa el driver"
+            tr("No se encontró una GPU que FFmpeg pueda usar; revisa el driver")
         })
     } else {
-        unavailable("Este FFmpeg no trae encoders de GPU")
+        unavailable(tr("Este FFmpeg no trae encoders de GPU"))
     }
 }
 

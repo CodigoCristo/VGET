@@ -1,6 +1,7 @@
 //! Selector de videos de una lista de reproducción: qué videos trae, cuáles
 //! se marcan, búsqueda, orden y el `--playlist-items` que sale de lo marcado.
 
+use crate::i18n::{tf, tr};
 use ratatui::crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 use serde_json::Value;
 
@@ -45,7 +46,7 @@ pub fn entries(value: &Value) -> Vec<Entry> {
                 .and_then(Value::as_str)
                 .map(str::trim)
                 .filter(|t| !t.is_empty())
-                .unwrap_or("(sin título)")
+                .unwrap_or(tr("(sin título)"))
                 .to_string();
             let hidden = matches!(
                 e.get("availability").and_then(Value::as_str),
@@ -119,11 +120,11 @@ impl Sort {
 
     pub fn label(self) -> &'static str {
         match self {
-            Sort::List => "como en la lista",
-            Sort::Views => "más vistos",
-            Sort::Longest => "más largos",
-            Sort::Shortest => "más cortos",
-            Sort::Title => "por título",
+            Sort::List => tr("como en la lista"),
+            Sort::Views => tr("más vistos"),
+            Sort::Longest => tr("más largos"),
+            Sort::Shortest => tr("más cortos"),
+            Sort::Title => tr("por título"),
         }
     }
 
@@ -190,15 +191,15 @@ impl Selection {
             self.entries.len().to_string()
         };
         let mut text = if self.all() && self.available() == self.entries.len() {
-            format!("Todos, {total} videos")
+            tf!("Todos, {total} videos", total = total)
         } else {
-            format!("{} de {total} videos", self.count())
+            tf!("{0} de {total} videos", 0 = self.count(), total = total)
         };
         let (secs, unknown) = self.duration();
         if secs > 0.0 {
             text.push_str(&format!(
                 " · {}{}",
-                if unknown { "más de " } else { "" },
+                if unknown { tr("más de ") } else { "" },
                 format_duration(secs)
             ));
         }

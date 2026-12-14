@@ -1,6 +1,7 @@
 //! Cola de descargas. Cada descarga corre el yt-dlp local en un hilo propio
 //! y se lee su progreso línea por línea. Corren a la vez las que diga Ajustes (2 si no se cambió).
 
+use crate::i18n::{tf, tr};
 use std::io::{BufRead, BufReader, Read};
 use std::path::PathBuf;
 use std::process::{Command, Stdio};
@@ -248,8 +249,10 @@ fn run(shared: &Shared, id: u64, request: &Request, cancel: &AtomicBool) {
             {
                 let text = rate.describe();
                 update(shared, id, |job| {
-                    job.log
-                        .push(format!("[vget] Fotogramas del archivo final: {text}"));
+                    job.log.push(tf!(
+                        "[vget] Fotogramas del archivo final: {text}",
+                        text = text
+                    ));
                     job.frames = Some(text);
                 });
             }
@@ -280,7 +283,7 @@ fn download(
     request: &Request,
     cancel: &AtomicBool,
 ) -> Result<(), String> {
-    let yt_dlp = tools::executable("yt-dlp").ok_or("yt-dlp no está instalado")?;
+    let yt_dlp = tools::executable("yt-dlp").ok_or(tr("yt-dlp no está instalado"))?;
     let mut command = Command::new(yt_dlp);
     command.args([
         "--ignore-config",
@@ -328,7 +331,7 @@ fn download(
 
     let mut child = command
         .spawn()
-        .map_err(|e| format!("No se pudo abrir yt-dlp: {e}"))?;
+        .map_err(|e| tf!("No se pudo abrir yt-dlp: {e}", e = e))?;
     let pid = child.id();
     update(shared, id, |job| job.pid = Some(pid));
     if cancel.load(Ordering::Relaxed) {
@@ -387,14 +390,14 @@ fn convert(
     convert_to: &Convert,
     cancel: &AtomicBool,
 ) -> Result<(), String> {
-    let ffmpeg = tools::executable("ffmpeg").ok_or("FFmpeg no está instalado")?;
+    let ffmpeg = tools::executable("ffmpeg").ok_or(tr("FFmpeg no está instalado"))?;
     let files = finished_files(shared, id);
     if files.is_empty() {
-        return Err("No se encontró el archivo descargado para convertirlo".into());
+        return Err(tr("No se encontró el archivo descargado para convertirlo").into());
     }
     let who = match convert_to.engine {
         Engine::Gpu { provider, .. } => provider.label().to_string(),
-        Engine::Cpu { .. } => "el procesador".to_string(),
+        Engine::Cpu { .. } => tr("el procesador").to_string(),
     };
     // Un video suelto: como siempre. Una lista: uno por uno; si uno falla, se
     // guarda su original y se sigue con los demás.
@@ -408,7 +411,13 @@ fn convert(
             convert_to,
             cancel,
         )
-        .map_err(|e| format!("La conversión con {who} falló; se guardó el original. {e}"))?;
+        .map_err(|e| {
+            tf!(
+                "La conversión con {who} falló; se guardó el original. {e}",
+                who = who,
+                e = e
+            )
+        })?;
         update(shared, id, |job| job.files = vec![output]);
         return Ok(());
     }
@@ -433,7 +442,14 @@ fn convert(
                     .map(|n| n.to_string_lossy().into_owned())
                     .unwrap_or_default();
                 update(shared, id, |job| {
-                    push_log(job, format!("[vget] No se pudo convertir {name}: {error}"))
+                    push_log(
+                        job,
+                        tf!(
+                            "[vget] No se pudo convertir {name}: {error}",
+                            name = name,
+                            error = error
+                        ),
+                    )
                 });
                 done.push(input);
             }
@@ -444,9 +460,7 @@ fn convert(
         job.files = done;
     });
     if failed > 0 {
-        return Err(format!(
-            "No se pudieron convertir {failed} de {total} videos con {who}; se guardaron sus originales."
-        ));
+        return Err(tf!("No se pudieron convertir {failed} de {total} videos con {who}; se guardaron sus originales.", failed = failed, total = total, who = who));
     }
     Ok(())
 }
@@ -481,15 +495,15 @@ fn convert_file(
             parent.join(format!("{stem} [{tag}].{}", convert_to.ext))
         })
         .find(|p| !p.exists())
-        .ok_or("No se pudo elegir un nombre para el archivo convertido")?;
+        .ok_or(tr("No se pudo elegir un nombre para el archivo convertido"))?;
     let temp = parent.join(format!(
         ".{stem}.{}.part.{}",
         std::process::id(),
         convert_to.ext
     ));
     let label = match convert_to.engine {
-        Engine::Gpu { .. } => format!("{} en GPU", convert_to.codec.label()),
-        Engine::Cpu { .. } => format!("Convirtiendo a {}", convert_to.codec.label()),
+        Engine::Gpu { .. } => tf!("{0} en GPU", 0 = convert_to.codec.label()),
+        Engine::Cpu { .. } => tf!("Convirtiendo a {0}", 0 = convert_to.codec.label()),
     };
 
     // Fotogramas constantes: los mismos del original (se leen con FFprobe) o los elegidos.
@@ -509,7 +523,10 @@ fn convert_file(
     };
     let what = convert_to.describe();
     update(shared, id, |job| {
-        push_log(job, format!("[vget] Convirtiendo el video a {what}"))
+        push_log(
+            job,
+            tf!("[vget] Convirtiendo el video a {what}", what = what),
+        )
     });
 
     let command = |decode: Option<&str>| {
@@ -576,7 +593,7 @@ fn convert_file(
         update(shared, id, |job| {
             push_log(
                 job,
-                "[vget] La GPU no pudo leer el video; se reintenta con el procesador".into(),
+                tr("[vget] La GPU no pudo leer el video; se reintenta con el procesador").into(),
             )
         });
         result = run_ffmpeg(shared, id, command(None), &label, duration, cancel);
@@ -592,11 +609,11 @@ fn convert_container(
     target: &str,
     cancel: &AtomicBool,
 ) -> Result<(), String> {
-    let ffmpeg = tools::executable("ffmpeg").ok_or("FFmpeg no está instalado")?;
-    let ffprobe = tools::executable("ffprobe").ok_or("FFprobe no está instalado")?;
+    let ffmpeg = tools::executable("ffmpeg").ok_or(tr("FFmpeg no está instalado"))?;
+    let ffprobe = tools::executable("ffprobe").ok_or(tr("FFprobe no está instalado"))?;
     let files = finished_files(shared, id);
     if files.is_empty() {
-        return Err("No se encontró el archivo descargado para convertirlo".into());
+        return Err(tr("No se encontró el archivo descargado para convertirlo").into());
     }
     let total = files.len();
     let mut done = Vec::new();
@@ -621,17 +638,17 @@ fn convert_container(
             .map(|s| s.to_string_lossy().into_owned())
             .unwrap_or_else(|| "video".into());
         let temp = input.with_file_name(format!(".{stem}.{}.part.{target}", std::process::id()));
-        let what = if reencoded.is_empty() {
-            "Pasando"
-        } else {
-            "Convirtiendo"
-        };
         let item = if total > 1 {
             format!(" {}/{total}", n + 1)
         } else {
             String::new()
         };
-        let label = format!("{what} a {}{item}", target.to_uppercase());
+        let format = target.to_uppercase();
+        let label = if reencoded.is_empty() {
+            tf!("Pasando a {0}{item}", 0 = format, item = item)
+        } else {
+            tf!("Convirtiendo a {0}{item}", 0 = format, item = item)
+        };
         let mut command = Command::new(&ffmpeg);
         command
             .args(["-hide_banner", "-nostdin", "-loglevel", "error", "-y", "-i"])
@@ -641,9 +658,10 @@ fn convert_container(
             .arg(&temp);
         let result = run_ffmpeg(shared, id, command, &label, duration, cancel);
         let output = finish(shared, id, result, &input, &temp, &output, cancel).map_err(|e| {
-            format!(
-                "No se pudo pasar a {}; se guardó el original. {e}",
-                target.to_uppercase()
+            tf!(
+                "No se pudo pasar a {0}; se guardó el original. {e}",
+                0 = target.to_uppercase(),
+                e = e
             )
         })?;
         done.push(output);
@@ -868,7 +886,7 @@ fn run_ffmpeg(
     });
     let mut child = command
         .spawn()
-        .map_err(|e| format!("No se pudo abrir FFmpeg: {e}"))?;
+        .map_err(|e| tf!("No se pudo abrir FFmpeg: {e}", e = e))?;
     let pid = child.id();
     update(shared, id, |job| job.pid = Some(pid));
     if cancel.load(Ordering::Relaxed) {
@@ -959,14 +977,14 @@ fn apply(job: &mut Job, value: &Value) {
 /// Nombre del paso de FFmpeg que entiende cualquiera.
 fn postprocess_label(name: &str) -> &'static str {
     match name {
-        "Merger" => "Uniendo",
-        "ExtractAudio" => "Convirtiendo",
-        "VideoRemuxer" | "VideoConvertor" => "Convirtiendo",
-        "EmbedThumbnail" => "Añadiendo portada",
-        "FFmpegMetadata" => "Añadiendo datos",
-        "FFmpegEmbedSubtitle" => "Añadiendo subtítulos",
+        "Merger" => tr("Uniendo"),
+        "ExtractAudio" => tr("Convirtiendo"),
+        "VideoRemuxer" | "VideoConvertor" => tr("Convirtiendo"),
+        "EmbedThumbnail" => tr("Añadiendo portada"),
+        "FFmpegMetadata" => tr("Añadiendo datos"),
+        "FFmpegEmbedSubtitle" => tr("Añadiendo subtítulos"),
         "SponsorBlock" | "ModifyChapters" => "SponsorBlock",
-        _ => "Procesando",
+        _ => tr("Procesando"),
     }
 }
 

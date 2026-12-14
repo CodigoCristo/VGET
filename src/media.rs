@@ -1,6 +1,7 @@
 //! Lo que yt-dlp cuenta de un video: datos para mostrar y para elegir.
 //! Se arma con la salida de `yt-dlp --dump-single-json`.
 
+use crate::i18n::{tf, tr};
 use serde_json::Value;
 
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -197,8 +198,8 @@ impl Subtitle {
         let name = language_name(&self.key);
         match (self.automatic, self.key.ends_with("-orig")) {
             (false, _) => name,
-            (true, true) => format!("{name} · automáticos, original"),
-            (true, false) => format!("{name} · traducción automática"),
+            (true, true) => tf!("{name} · automáticos, original", name = name),
+            (true, false) => tf!("{name} · traducción automática", name = name),
         }
     }
 }
@@ -211,8 +212,8 @@ pub fn video_in_list(url: &str) -> bool {
 
 pub fn parse(url: &str, json: &str) -> Result<Info, String> {
     let value: Value = serde_json::from_str(json)
-        .map_err(|_| "yt-dlp respondió algo que no se entiende".to_string())?;
-    let title = text(&value, "title").ok_or("El video no tiene título")?;
+        .map_err(|_| tr("yt-dlp respondió algo que no se entiende").to_string())?;
+    let title = text(&value, "title").ok_or(tr("El video no tiene título"))?;
     let formats: Vec<&Value> = value
         .get("formats")
         .and_then(Value::as_array)
@@ -530,35 +531,35 @@ pub fn language_name(code: &str) -> String {
         .unwrap_or(clean)
         .to_ascii_lowercase();
     let name = match base.as_str() {
-        "es" => "Español",
-        "en" => "Inglés",
-        "pt" => "Portugués",
-        "fr" => "Francés",
-        "de" => "Alemán",
-        "it" => "Italiano",
-        "ja" => "Japonés",
-        "ko" => "Coreano",
-        "zh" => "Chino",
-        "ru" => "Ruso",
-        "ar" => "Árabe",
-        "hi" => "Hindi",
-        "tr" => "Turco",
-        "pl" => "Polaco",
-        "nl" => "Neerlandés",
-        "sv" => "Sueco",
-        "uk" => "Ucraniano",
-        "id" => "Indonesio",
-        "vi" => "Vietnamita",
-        "th" => "Tailandés",
-        "he" | "iw" => "Hebreo",
-        "el" => "Griego",
-        "cs" => "Checo",
-        "ro" => "Rumano",
-        "hu" => "Húngaro",
-        "ca" => "Catalán",
-        "eu" => "Euskera",
-        "gl" => "Gallego",
-        "qu" => "Quechua",
+        "es" => tr("Español"),
+        "en" => tr("Inglés"),
+        "pt" => tr("Portugués"),
+        "fr" => tr("Francés"),
+        "de" => tr("Alemán"),
+        "it" => tr("Italiano"),
+        "ja" => tr("Japonés"),
+        "ko" => tr("Coreano"),
+        "zh" => tr("Chino"),
+        "ru" => tr("Ruso"),
+        "ar" => tr("Árabe"),
+        "hi" => tr("Hindi"),
+        "tr" => tr("Turco"),
+        "pl" => tr("Polaco"),
+        "nl" => tr("Neerlandés"),
+        "sv" => tr("Sueco"),
+        "uk" => tr("Ucraniano"),
+        "id" => tr("Indonesio"),
+        "vi" => tr("Vietnamita"),
+        "th" => tr("Tailandés"),
+        "he" | "iw" => tr("Hebreo"),
+        "el" => tr("Griego"),
+        "cs" => tr("Checo"),
+        "ro" => tr("Rumano"),
+        "hu" => tr("Húngaro"),
+        "ca" => tr("Catalán"),
+        "eu" => tr("Euskera"),
+        "gl" => tr("Gallego"),
+        "qu" => tr("Quechua"),
         _ => return clean.to_string(),
     };
     if clean.len() > base.len() {

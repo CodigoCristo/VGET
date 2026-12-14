@@ -4,6 +4,7 @@
 //! el SHA-256 coincide y se extrajo todo, los ejecutables reemplazan a los
 //! anteriores. Si algo falla, no queda nada a medias.
 
+use crate::i18n::tf;
 use std::collections::BTreeMap;
 use std::fs::{self, File};
 use std::io::{self, Read, Write};
@@ -54,7 +55,8 @@ pub fn install(
     release: &Release,
     progress: &mut dyn FnMut(Progress),
 ) -> Result<(), String> {
-    fs::create_dir_all(dir).map_err(|e| format!("No se pudo crear {}: {e}", dir.display()))?;
+    fs::create_dir_all(dir)
+        .map_err(|e| tf!("No se pudo crear {0}: {e}", 0 = dir.display(), e = e))?;
     super::clean_leftovers(dir);
     let staging = Staging::new(dir)?;
 
@@ -121,7 +123,7 @@ fn download(
             Ok(0) => break,
             Ok(read) => read,
             Err(e) if e.kind() == io::ErrorKind::Interrupted => continue,
-            Err(e) => return Err(format!("Se cortó la descarga: {e}")),
+            Err(e) => return Err(tf!("Se cortó la descarga: {e}", e = e)),
         };
         hasher.update(&buffer[..read]);
         file.write_all(&buffer[..read]).map_err(|e| e.to_string())?;
@@ -140,9 +142,9 @@ fn download(
         .map(|byte| format!("{byte:02x}"))
         .collect();
     if actual != artifact.sha256 {
-        return Err(format!(
-            "El SHA-256 no coincide en {}. No se instaló nada.",
-            artifact.url.rsplit('/').next().unwrap_or(&artifact.url)
+        return Err(tf!(
+            "El SHA-256 no coincide en {0}. No se instaló nada.",
+            0 = artifact.url.rsplit('/').next().unwrap_or(&artifact.url)
         ));
     }
     Ok(done)
@@ -158,11 +160,11 @@ fn extract(artifact: &Artifact, archive: &Path, staging: &Path) -> Result<(), St
         }
         Archive::Zip => {
             let file = File::open(archive).map_err(|e| e.to_string())?;
-            let mut zip = zip::ZipArchive::new(file).map_err(|e| format!("Zip dañado: {e}"))?;
+            let mut zip = zip::ZipArchive::new(file).map_err(|e| tf!("Zip dañado: {e}", e = e))?;
             for (tool, inside) in &artifact.entries {
                 let mut source = zip
                     .by_name(inside)
-                    .map_err(|_| format!("Falta {inside} dentro del zip"))?;
+                    .map_err(|_| tf!("Falta {inside} dentro del zip", inside = inside))?;
                 let mut output =
                     File::create(staging.join(executable_name(tool))).map_err(|e| e.to_string())?;
                 io::copy(&mut source, &mut output).map_err(|e| e.to_string())?;
@@ -173,8 +175,11 @@ fn extract(artifact: &Artifact, archive: &Path, staging: &Path) -> Result<(), St
             let file = File::open(archive).map_err(|e| e.to_string())?;
             let mut tar = tar::Archive::new(liblzma::read::XzDecoder::new(file));
             let mut pending: Vec<_> = artifact.entries.iter().collect();
-            for entry in tar.entries().map_err(|e| format!("tar.xz dañado: {e}"))? {
-                let mut entry = entry.map_err(|e| format!("tar.xz dañado: {e}"))?;
+            for entry in tar
+                .entries()
+                .map_err(|e| tf!("tar.xz dañado: {e}", e = e))?
+            {
+                let mut entry = entry.map_err(|e| tf!("tar.xz dañado: {e}", e = e))?;
                 let path = entry
                     .path()
                     .map_err(|e| e.to_string())?
@@ -191,7 +196,7 @@ fn extract(artifact: &Artifact, archive: &Path, staging: &Path) -> Result<(), St
                 }
             }
             match pending.first() {
-                Some((_, inside)) => Err(format!("Falta {inside} dentro del tar.xz")),
+                Some((_, inside)) => Err(tf!("Falta {inside} dentro del tar.xz", inside = inside)),
                 None => Ok(()),
             }
         }
@@ -224,8 +229,13 @@ fn replace(staged: &Path, target: &Path) -> Result<(), String> {
             .map(|d| d.as_millis())
             .unwrap_or_default();
         let old = target.with_file_name(format!(".{name}.old-{stamp}"));
-        fs::rename(target, &old)
-            .map_err(|e| format!("No se pudo reemplazar {}: {e}", target.display()))?;
+        fs::rename(target, &old).map_err(|e| {
+            tf!(
+                "No se pudo reemplazar {0}: {e}",
+                0 = target.display(),
+                e = e
+            )
+        })?;
         set_aside = Some(old);
     }
     if let Err(error) = fs::rename(staged, target) {
@@ -233,7 +243,11 @@ fn replace(staged: &Path, target: &Path) -> Result<(), String> {
         if let Some(old) = &set_aside {
             let _ = fs::rename(old, target);
         }
-        return Err(format!("No se pudo instalar {}: {error}", target.display()));
+        return Err(tf!(
+            "No se pudo instalar {0}: {error}",
+            0 = target.display(),
+            error = error
+        ));
     }
     if let Some(old) = set_aside {
         let _ = fs::remove_file(old);

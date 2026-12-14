@@ -1,5 +1,6 @@
 //! Procesos hijos (yt-dlp y el ffmpeg que este lanza) y abrir archivos.
 
+use crate::i18n::{tf, tr};
 use std::path::Path;
 use std::process::{Command, Stdio};
 
@@ -44,7 +45,7 @@ pub fn kill_tree(pid: u32) {
 /// Abre un archivo o carpeta con la aplicación del sistema.
 pub fn open(path: &Path) -> Result<(), String> {
     if !path.exists() {
-        return Err("Ya no existe".into());
+        return Err(tr("Ya no existe").into());
     }
     let program = if cfg!(windows) {
         "explorer"
@@ -60,5 +61,5 @@ pub fn open(path: &Path) -> Result<(), String> {
         .stderr(Stdio::null())
         .spawn()
         .map(|_| ())
-        .map_err(|e| format!("No se pudo abrir: {e}"))
+        .map_err(|e| tf!("No se pudo abrir: {e}", e = e))
 }

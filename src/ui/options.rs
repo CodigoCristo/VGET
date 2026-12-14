@@ -1,5 +1,6 @@
 //! Pantalla "Nueva descarga": datos del video y el formulario de opciones.
 
+use crate::i18n::{tf, tr};
 use ratatui::layout::{Position, Rect};
 use ratatui::style::{Color, Style, Stylize};
 use ratatui::text::Line;
@@ -47,6 +48,7 @@ pub fn draw(
 
     if logo_h > 0 {
         super::draw_logo(frame, centered(area, w, y, logo_h - 2), rows, t + 10.0);
+        super::draw_credit(frame, centered(area, w, y + logo_h - 2, 1));
         y += logo_h;
     }
     draw_info(frame, centered(area, width, y, info_h), form, elapsed);
@@ -86,29 +88,31 @@ fn draw_info(frame: &mut Frame, area: Rect, form: &Form, elapsed: f64) {
     let block = Block::bordered()
         .border_type(BorderType::Rounded)
         .border_style(Style::new().fg(BORDER))
-        .title(Line::from(" Nueva descarga ".fg(WHITE).bold()));
+        .title(Line::from(
+            format!(" {} ", tr("Nueva descarga")).fg(WHITE).bold(),
+        ));
     let inner = block.inner(area);
     frame.render_widget(block, area);
     let room = usize::from(inner.width.saturating_sub(2));
 
     let mut facts = Vec::new();
     match (&info.uploader, &info.site) {
-        (Some(who), Some(site)) => facts.push(format!("{who} en {site}")),
+        (Some(who), Some(site)) => facts.push(tf!("{who} en {site}", who = who, site = site)),
         (Some(who), None) => facts.push(who.clone()),
         (None, Some(site)) => facts.push(site.clone()),
         (None, None) => {}
     }
     if let Some(count) = info.playlist {
-        facts.push(format!("lista de {count} videos"));
+        facts.push(tf!("lista de {count} videos", count = count));
     }
     if info.is_live {
-        facts.push("en vivo".into());
+        facts.push(tr("en vivo").into());
     } else if let Some(duration) = &info.duration {
         facts.push(duration.clone());
     }
     match info.max_height() {
-        Some(height) => facts.push(format!("{height}p máx")),
-        None if !info.has_video => facts.push("solo audio".into()),
+        Some(height) => facts.push(tf!("{height}p máx", height = height)),
+        None if !info.has_video => facts.push(tr("solo audio").into()),
         None => {}
     }
 
@@ -118,7 +122,11 @@ fn draw_info(frame: &mut Frame, area: Rect, form: &Form, elapsed: f64) {
         (ellipsis(&info.url, room), MUTED, false),
     ];
     if let Some(warning) = info.warnings.first() {
-        lines.push((ellipsis(&format!("Aviso: {warning}"), room), TEXT, false));
+        lines.push((
+            ellipsis(&tf!("Aviso: {warning}", warning = warning), room),
+            TEXT,
+            false,
+        ));
     }
     // Cada línea entra escribiéndose, un poco después que la anterior.
     let lines: Vec<Line> = lines
@@ -164,15 +172,15 @@ fn draw_fields(frame: &mut Frame, area: Rect, app: &App, form: &Form, t: f64) {
     let more_up = scroll > 0;
     let more_down = scroll + view < lines.len();
     let arrows = match (more_up, more_down) {
-        (true, true) => " ↑↓ hay más ",
-        (true, false) => " ↑ hay más ",
-        (false, true) => " ↓ hay más ",
+        (true, true) => tr(" ↑↓ hay más "),
+        (true, false) => tr(" ↑ hay más "),
+        (false, true) => tr(" ↓ hay más "),
         _ => "",
     };
     let mut block = Block::bordered()
         .border_type(BorderType::Rounded)
         .border_style(Style::new().fg(BORDER))
-        .title(Line::from(" Opciones ".fg(WHITE).bold()));
+        .title(Line::from(format!(" {} ", tr("Opciones")).fg(WHITE).bold()));
     if !arrows.is_empty() {
         block = block.title_bottom(Line::from(arrows.fg(MUTED)).right_aligned());
     }
@@ -401,32 +409,32 @@ fn draw_keys(frame: &mut Frame, area: Rect, form: &Form) {
     } else if form.multi.is_some() {
         key_line(
             &[
-                ("↑↓", "mover"),
-                ("Espacio", "marcar"),
-                ("Enter", "listo"),
-                ("abc", "buscar"),
+                ("↑↓", tr("mover")),
+                (tr("Espacio"), tr("marcar")),
+                ("Enter", tr("listo")),
+                ("abc", tr("buscar")),
             ],
             area.width,
         )
     } else if form.chooser.is_some() {
         key_line(
             &[
-                ("↑↓", "mover"),
-                ("Enter", "elegir"),
-                ("RePág/AvPág", "saltar"),
-                ("Esc", "cerrar"),
+                ("↑↓", tr("mover")),
+                ("Enter", tr("elegir")),
+                (tr("RePág/AvPág"), tr("saltar")),
+                ("Esc", tr("cerrar")),
             ],
             area.width,
         )
     } else if form.editing.is_some() {
         key_line(
             &[
-                ("Enter", "guardar"),
-                ("Esc", "cancelar"),
-                ("←→ Inicio Fin", "mover"),
-                ("Ctrl+Y", "copiar"),
-                ("Ctrl+L", "limpiar"),
-                ("Ctrl+←→", "por palabra"),
+                ("Enter", tr("guardar")),
+                ("Esc", tr("cancelar")),
+                (tr("←→ Inicio Fin"), tr("mover")),
+                ("Ctrl+Y", tr("copiar")),
+                ("Ctrl+L", tr("limpiar")),
+                ("Ctrl+←→", tr("por palabra")),
             ],
             area.width,
         )
@@ -438,18 +446,22 @@ fn draw_keys(frame: &mut Frame, area: Rect, form: &Form) {
             .map(|r| r.control);
         let mut keys: Vec<(&str, &str)> = Vec::new();
         match control {
-            Some(Control::Choice(..)) => keys.extend([("←→", "cambiar"), ("Espacio", "opciones")]),
-            Some(Control::Toggle(..)) => keys.push(("Espacio", "marcar")),
-            Some(Control::Text(..)) => keys.extend([("Espacio", "editar"), ("Ctrl+Y", "copiar")]),
-            Some(Control::Multi(_)) => keys.push(("Espacio", "elegir")),
-            Some(Control::Button(_)) => keys.push(("Enter", "pulsar")),
+            Some(Control::Choice(..)) => {
+                keys.extend([("←→", tr("cambiar")), (tr("Espacio"), tr("opciones"))])
+            }
+            Some(Control::Toggle(..)) => keys.push((tr("Espacio"), tr("marcar"))),
+            Some(Control::Text(..)) => {
+                keys.extend([(tr("Espacio"), tr("editar")), ("Ctrl+Y", tr("copiar"))])
+            }
+            Some(Control::Multi(_)) => keys.push((tr("Espacio"), tr("elegir"))),
+            Some(Control::Button(_)) => keys.push(("Enter", tr("pulsar"))),
             _ => {}
         }
         keys.extend([
-            ("Enter", "a la cola"),
-            ("Ctrl+D", "descargar ya"),
-            ("Esc", "volver"),
-            ("↑↓", "mover"),
+            ("Enter", tr("a la cola")),
+            ("Ctrl+D", tr("descargar ya")),
+            ("Esc", tr("volver")),
+            ("↑↓", tr("mover")),
         ]);
         key_line(&keys, area.width)
     };
@@ -499,7 +511,7 @@ fn draw_chooser(frame: &mut Frame, screen: Rect, app: &App, form: &Form) {
         .find(|r| r.field == Some(chooser.field))
         .map(|r| r.label)
         .filter(|l| !l.is_empty())
-        .unwrap_or_else(|| "Opciones".into());
+        .unwrap_or_else(|| tr("Opciones").into());
     chooser_popup(frame, screen, app, &label, &options, chosen, chooser.cursor);
 }
 
@@ -587,8 +599,11 @@ fn draw_multi(frame: &mut Frame, screen: Rect, app: &App, form: &Form) {
     };
     let items = form.multi_items();
     let (title, chosen) = match multi.field {
-        Field::SubLanguages => ("Idiomas de subtítulos", form.subtitles.len()),
-        _ => ("Segmentos de SponsorBlock", form.sponsor_categories.len()),
+        Field::SubLanguages => (tr("Idiomas de subtítulos"), form.subtitles.len()),
+        _ => (
+            tr("Segmentos de SponsorBlock"),
+            form.sponsor_categories.len(),
+        ),
     };
     let longest = items
         .iter()
@@ -602,7 +617,7 @@ fn draw_multi(frame: &mut Frame, screen: Rect, app: &App, form: &Form) {
         (longest + 10).max(48),
         height,
         title,
-        format!(" {chosen} elegidos "),
+        tf!(" {chosen} elegidos ", chosen = chosen),
     );
     app.hit(
         Rect::new(inner.x - 1, inner.y - 1, inner.width + 2, inner.height + 2),
@@ -614,11 +629,14 @@ fn draw_multi(frame: &mut Frame, screen: Rect, app: &App, form: &Form) {
 
     let search = if multi.filter.is_empty() {
         Line::from(vec![
-            " Buscar: ".fg(MUTED),
-            "escribe para filtrar".fg(BORDER),
+            tr(" Buscar: ").fg(MUTED),
+            tr("escribe para filtrar").fg(BORDER),
         ])
     } else {
-        Line::from(vec![" Buscar: ".fg(MUTED), multi.filter.clone().fg(WHITE)])
+        Line::from(vec![
+            tr(" Buscar: ").fg(MUTED),
+            multi.filter.clone().fg(WHITE),
+        ])
     };
     frame.render_widget(
         Paragraph::new(search),
@@ -631,7 +649,7 @@ fn draw_multi(frame: &mut Frame, screen: Rect, app: &App, form: &Form) {
     let visible = usize::from(inner.bottom().saturating_sub(list_y));
     if items.is_empty() {
         frame.render_widget(
-            Paragraph::new(" No hay opciones con ese nombre".fg(MUTED)),
+            Paragraph::new(tr(" No hay opciones con ese nombre").fg(MUTED)),
             Rect::new(inner.x, list_y, inner.width, 1),
         );
         return;
@@ -675,7 +693,7 @@ fn draw_editor(frame: &mut Frame, screen: Rect, app: &App, form: &Form) {
         .find(|r| r.field == Some(*field))
         .map(|r| r.label.trim().to_string())
         .filter(|l| !l.is_empty())
-        .unwrap_or_else(|| "Texto".into());
+        .unwrap_or_else(|| tr("Texto").into());
     editor_popup(frame, screen, app, &label, text, form.text_help(*field));
 }
 
@@ -697,7 +715,7 @@ pub(crate) fn editor_popup(
         width,
         height,
         label,
-        format!(" {} caracteres ", text.len()),
+        tf!(" {0} caracteres ", 0 = text.len()),
     );
     app.hit(
         Rect::new(inner.x - 1, inner.y - 1, inner.width + 2, inner.height + 2),

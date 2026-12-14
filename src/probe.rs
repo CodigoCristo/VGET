@@ -1,6 +1,7 @@
 //! Consulta un enlace con el yt-dlp local, en un hilo aparte para no
 //! congelar la interfaz. Devuelve todo lo que se puede elegir del video.
 
+use crate::i18n::{tf, tr};
 use std::io::Read;
 use std::process::{Child, Command, Stdio};
 use std::sync::mpsc::{self, Receiver};
@@ -52,7 +53,7 @@ impl Drop for Probe {
 }
 
 fn run(url: &str, whole_list: bool, slot: &Mutex<Option<Child>>) -> Answer {
-    let yt_dlp = tools::executable("yt-dlp").ok_or("yt-dlp no está instalado")?;
+    let yt_dlp = tools::executable("yt-dlp").ok_or(tr("yt-dlp no está instalado"))?;
     let mut command = Command::new(yt_dlp);
     command.args([
         // Solo lo que vget le pide, sin la configuración que haya en el sistema.
@@ -91,7 +92,7 @@ fn run(url: &str, whole_list: bool, slot: &Mutex<Option<Child>>) -> Answer {
 
     let mut child = command
         .spawn()
-        .map_err(|e| format!("No se pudo abrir yt-dlp: {e}"))?;
+        .map_err(|e| tf!("No se pudo abrir yt-dlp: {e}", e = e))?;
     let mut stdout = child.stdout.take().expect("stdout con pipe");
     let mut stderr = child.stderr.take().expect("stderr con pipe");
     if let Ok(mut guard) = slot.lock() {
@@ -135,7 +136,7 @@ pub fn clean_error(stderr: &str) -> String {
         .rev()
         .find(|line| line.starts_with("ERROR:"))
         .or_else(|| stderr.lines().rev().find(|line| !line.trim().is_empty()))
-        .unwrap_or("yt-dlp no devolvió nada");
+        .unwrap_or(tr("yt-dlp no devolvió nada"));
     let line = line.trim_start_matches("ERROR:").trim();
     let line = line.split("; please report").next().unwrap_or(line);
     let line = line.split(" (caused by").next().unwrap_or(line);

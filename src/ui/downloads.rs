@@ -1,5 +1,6 @@
 //! Lista de descargas del inicio: título, progreso, velocidad, tiempo y estado.
 
+use crate::i18n::{tf, tr};
 use ratatui::layout::Rect;
 use ratatui::style::{Color, Style, Stylize};
 use ratatui::text::{Line, Span};
@@ -55,15 +56,17 @@ pub fn draw(frame: &mut Frame, area: Rect, app: &App, jobs: &[Job], t: f64) {
     let waiting = jobs.iter().filter(|j| j.state == State::Queued).count();
     let mut summary = Vec::new();
     if running > 0 {
-        summary.push(format!("{running} descargando"));
+        summary.push(tf!("{running} descargando", running = running));
     }
     if waiting > 0 {
-        summary.push(format!("{waiting} en cola"));
+        summary.push(tf!("{waiting} en cola", waiting = waiting));
     }
     let mut block = Block::bordered()
         .border_type(BorderType::Rounded)
         .border_style(Style::new().fg(if focused { gray(150) } else { BORDER }))
-        .title(Line::from(" Descargas ".fg(WHITE).bold()));
+        .title(Line::from(
+            format!(" {} ", tr("Descargas")).fg(WHITE).bold(),
+        ));
     if !summary.is_empty() {
         block =
             block.title(Line::from(format!(" {} ", summary.join(" · ")).fg(MUTED)).right_aligned());
@@ -77,9 +80,9 @@ pub fn draw(frame: &mut Frame, area: Rect, app: &App, jobs: &[Job], t: f64) {
     if jobs.is_empty() {
         let y = inner.y + inner.height.saturating_sub(1) / 2;
         let text = if inner.width >= 56 {
-            "Aún no hay descargas · pega un enlace arriba y presiona Enter"
+            tr("Aún no hay descargas · pega un enlace arriba y presiona Enter")
         } else {
-            "Aún no hay descargas"
+            tr("Aún no hay descargas")
         };
         frame.render_widget(
             Paragraph::new(text.fg(MUTED)).centered(),
@@ -104,14 +107,18 @@ pub fn draw(frame: &mut Frame, area: Rect, app: &App, jobs: &[Job], t: f64) {
     if header {
         let line = Line::from(vec![
             "  ".into(),
-            pad("Título", cols.title).fg(MUTED),
+            pad(tr("Título"), cols.title).fg(MUTED),
             " ".into(),
-            pad("Progreso", cols.bar + 6).fg(MUTED),
+            pad(tr("Progreso"), cols.bar + 6).fg(MUTED),
             " ".into(),
-            pad(if cols.speed > 0 { "Velocidad" } else { "" }, cols.speed).fg(MUTED),
-            pad(if cols.eta > 0 { "Falta" } else { "" }, cols.eta).fg(MUTED),
+            pad(
+                if cols.speed > 0 { tr("Velocidad") } else { "" },
+                cols.speed,
+            )
+            .fg(MUTED),
+            pad(if cols.eta > 0 { tr("Falta") } else { "" }, cols.eta).fg(MUTED),
             " ".into(),
-            pad("Estado", cols.status).fg(MUTED),
+            pad(tr("Estado"), cols.status).fg(MUTED),
         ]);
         frame.render_widget(Paragraph::new(line), Rect::new(x, y, row_w, 1));
         y += 1;
@@ -132,7 +139,7 @@ pub fn draw(frame: &mut Frame, area: Rect, app: &App, jobs: &[Job], t: f64) {
     if detail {
         if let Some(job) = jobs.get(selected) {
             let text = match (&job.state, &job.file) {
-                (State::Done, Some(file)) => format!("Guardado en {}", home_short(file)),
+                (State::Done, Some(file)) => tf!("Guardado en {0}", 0 = home_short(file)),
                 (State::Failed(error), _) => error.clone(),
                 _ => format!(
                     "{} → {}",
@@ -211,7 +218,7 @@ fn bar(job: &Job, width: usize) -> Vec<Span<'static>> {
 fn status(job: &Job, width: usize, t: f64) -> Span<'static> {
     let spin = SPINNER[(t * 12.0) as usize % SPINNER.len()];
     let (text, color, bold) = match &job.state {
-        State::Queued => ("En cola".to_string(), MUTED, false),
+        State::Queued => (tr("En cola").to_string(), MUTED, false),
         State::Downloading => {
             // En una lista, el video en el que va; si no, video y audio bajan
             // por separado y se ve en qué parte va.
@@ -220,7 +227,11 @@ fn status(job: &Job, width: usize, t: f64) -> Span<'static> {
                 None if job.parts_done > 0 => format!(" {}/2", job.parts_done + 1),
                 None => String::new(),
             };
-            (format!("{spin} Descargando{part}"), WHITE, false)
+            (
+                tf!("{spin} Descargando{part}", spin = spin, part = part),
+                WHITE,
+                false,
+            )
         }
         State::Processing(what) => {
             // Las conversiones de formato ya dicen su "n/total".
@@ -231,13 +242,13 @@ fn status(job: &Job, width: usize, t: f64) -> Span<'static> {
             (format!("{spin} {what}{part}"), WHITE, false)
         }
         State::Done if job.files.len() > 1 => (
-            format!("✓ Listo, {} archivos", job.files.len()),
+            tf!("✓ Listo, {0} archivos", 0 = job.files.len()),
             TEXT,
             false,
         ),
-        State::Done => ("✓ Listo".to_string(), TEXT, false),
-        State::Failed(_) => ("✕ Error".to_string(), WHITE, true),
-        State::Cancelled => ("Cancelado".to_string(), MUTED, false),
+        State::Done => (tr("✓ Listo").to_string(), TEXT, false),
+        State::Failed(_) => (tr("✕ Error").to_string(), WHITE, true),
+        State::Cancelled => (tr("Cancelado").to_string(), MUTED, false),
     };
     let span = pad(&ellipsis(&text, width), width).fg(color);
     if bold {
@@ -299,16 +310,16 @@ fn site(url: &str) -> String {
 
 /// Datos de la descarga: (etiqueta, valor).
 fn facts(job: &Job) -> Vec<(&'static str, String)> {
-    let mut facts = vec![("Formato", job.request.summary.clone())];
+    let mut facts = vec![(tr("Formato"), job.request.summary.clone())];
     match &job.file {
-        Some(file) => facts.push(("Archivo", file.display().to_string())),
-        None => facts.push(("Carpeta", job.request.folder.display().to_string())),
+        Some(file) => facts.push((tr("Archivo"), file.display().to_string())),
+        None => facts.push((tr("Carpeta"), job.request.folder.display().to_string())),
     }
     if job.files.len() > 1 {
-        facts.push(("Archivos", format!("{} terminados", job.files.len())));
+        facts.push((tr("Archivos"), tf!("{0} terminados", 0 = job.files.len())));
     }
     if let Some(frames) = &job.frames {
-        facts.push(("Fotogramas", frames.clone()));
+        facts.push((tr("Fotogramas"), frames.clone()));
     }
     if let Some(size) = job
         .file
@@ -316,15 +327,15 @@ fn facts(job: &Job) -> Vec<(&'static str, String)> {
         .and_then(|f| std::fs::metadata(f).ok())
         .map(|m| m.len())
     {
-        facts.push(("Tamaño", crate::media::size_label(size)));
+        facts.push((tr("Tamaño"), crate::media::size_label(size)));
     }
-    facts.push(("Enlace", job.request.url.clone()));
-    facts.push(("Agregado", when(job.added)));
+    facts.push((tr("Enlace"), job.request.url.clone()));
+    facts.push((tr("Agregado"), when(job.added)));
     if let Some(finished) = job.finished {
-        facts.push(("Terminado", when(finished)));
+        facts.push((tr("Terminado"), when(finished)));
     }
     if let State::Failed(error) = &job.state {
-        facts.push(("Error", error.clone()));
+        facts.push((tr("Error"), error.clone()));
     }
     facts
 }
@@ -337,7 +348,7 @@ pub fn details_text(job: &Job) -> String {
     }
     if !job.log.is_empty() {
         out.push(String::new());
-        out.push("Registro:".into());
+        out.push(tr("Registro:").into());
         out.extend(job.log.iter().cloned());
     }
     out.join("\n")
@@ -345,15 +356,15 @@ pub fn details_text(job: &Job) -> String {
 
 fn state_text(job: &Job) -> String {
     match &job.state {
-        State::Queued => "En cola".into(),
+        State::Queued => tr("En cola").into(),
         State::Downloading => match job.percent {
-            Some(p) => format!("Descargando {p:.0}%"),
-            None => "Descargando".into(),
+            Some(p) => tf!("Descargando {p}%", p = format!("{:.0}", p)),
+            None => tr("Descargando").into(),
         },
         State::Processing(what) => what.clone(),
-        State::Done => "Completado".into(),
-        State::Failed(_) => "Error".into(),
-        State::Cancelled => "Cancelado".into(),
+        State::Done => tr("Completado").into(),
+        State::Failed(_) => tr("Error").into(),
+        State::Cancelled => tr("Cancelado").into(),
     }
 }
 
@@ -381,10 +392,10 @@ pub fn draw_details(
     let block = Block::bordered()
         .border_type(BorderType::Rounded)
         .border_style(Style::new().fg(gray(150)))
-        .title(Line::from(" Detalles ".fg(WHITE).bold()))
+        .title(Line::from(format!(" {} ", tr("Detalles")).fg(WHITE).bold()))
         .title_bottom(
             Line::from(
-                " ←→ botón · Enter pulsar · ↑↓ RePág AvPág registro · Ctrl+Y copiar · Esc cerrar "
+                tr(" ←→ botón · Enter pulsar · ↑↓ RePág AvPág registro · Ctrl+Y copiar · Esc cerrar ")
                     .fg(MUTED),
             )
             .centered(),
@@ -412,7 +423,7 @@ pub fn draw_details(
     };
     let mut head = vec![
         format!("{mark}{}", state_text(job)).fg(color).bold(),
-        "   Esc cierra".fg(MUTED),
+        tr("   Esc cierra").fg(MUTED),
     ];
     if let Some(notice) = &details.notice {
         head.push(format!("   {notice}").fg(TEXT));
@@ -428,7 +439,7 @@ pub fn draw_details(
     let mut bx = x;
     for (i, action) in actions.iter().enumerate() {
         let label = if *action == crate::app::DetailAction::Delete && details.confirm_delete {
-            "¿Borrar? Enter otra vez"
+            tr("¿Borrar? Enter otra vez")
         } else {
             action.label()
         };
@@ -457,7 +468,7 @@ pub fn draw_details(
     // Datos.
     let label_w = 12usize;
     for (label, value) in facts(job) {
-        let color = if label == "Error" { WHITE } else { TEXT };
+        let color = if label == tr("Error") { WHITE } else { TEXT };
         for (n, piece) in wrap_hard(&value, room.saturating_sub(label_w))
             .into_iter()
             .enumerate()
@@ -483,8 +494,8 @@ pub fn draw_details(
         frame,
         &mut y,
         Line::from(vec![
-            "Registro".fg(WHITE).bold(),
-            "   lo último de yt-dlp y FFmpeg".fg(MUTED),
+            tr("Registro").fg(WHITE).bold(),
+            tr("   lo último de yt-dlp y FFmpeg").fg(MUTED),
         ]),
     );
     let mut log: Vec<(String, bool)> = Vec::new();
@@ -495,7 +506,11 @@ pub fn draw_details(
         }
     }
     if log.is_empty() {
-        line(frame, &mut y, Line::from("Todavía no hay nada.".fg(MUTED)));
+        line(
+            frame,
+            &mut y,
+            Line::from(tr("Todavía no hay nada.").fg(MUTED)),
+        );
         return;
     }
     let view = usize::from(bottom.saturating_sub(y));

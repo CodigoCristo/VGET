@@ -4,7 +4,7 @@
 
 **Descarga videos y música de cualquier sitio, desde una terminal bonita.**
 
-Una interfaz en español para [yt-dlp](https://github.com/yt-dlp/yt-dlp),
+Una interfaz para [yt-dlp](https://github.com/yt-dlp/yt-dlp),
 hecha con Rust y [Ratatui](https://ratatui.rs).
 
 [**Descargar**](https://github.com/CodigoCristo/VGET/releases/latest) ·
@@ -33,6 +33,8 @@ hecha con Rust y [Ratatui](https://ratatui.rs).
 - **Cola de descargas** con progreso, velocidad, tiempo restante y registro.
 - **Subtítulos, capítulos, SponsorBlock**, portada, metadatos, proxy y cookies.
 - **Teclado y mouse**, en cualquier terminal moderna.
+- **En tu idioma:** español, inglés, portugués, francés y alemán. Se elige solo
+  según tu sistema, o a mano en Ajustes.
 
 ### Conversión con la GPU
 

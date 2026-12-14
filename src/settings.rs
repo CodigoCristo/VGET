@@ -4,6 +4,7 @@
 //!
 //! La pantalla de Ajustes edita un borrador: nada cambia hasta Ctrl+S.
 
+use crate::i18n::{self, tf, tr, Lang};
 use std::path::PathBuf;
 use std::sync::{OnceLock, RwLock};
 
@@ -113,6 +114,8 @@ pub struct Settings {
     pub ffmpeg: String,
     pub deno: String,
     pub mouse: bool,
+    /// Vacío: el del sistema; si no, "es", "en", "pt", "fr" o "de".
+    pub language: String,
 }
 
 impl Default for Settings {
@@ -145,6 +148,7 @@ impl Default for Settings {
             ffmpeg: String::new(),
             deno: String::new(),
             mouse: true,
+            language: String::new(),
         }
     }
 }
@@ -173,6 +177,7 @@ pub fn get() -> Settings {
 /// Guarda en disco y los deja en uso.
 pub fn save(settings: Settings) -> Result<(), String> {
     settings.write()?;
+    i18n::set(&settings.language);
     if let Ok(mut slot) = current().write() {
         *slot = settings;
     }
@@ -191,12 +196,12 @@ impl Settings {
         let path = config_path();
         if let Some(dir) = path.parent() {
             std::fs::create_dir_all(dir)
-                .map_err(|e| format!("No se pudo crear la carpeta: {e}"))?;
+                .map_err(|e| tf!("No se pudo crear la carpeta: {e}", e = e))?;
         }
         let text = serde_json::to_string_pretty(self).map_err(|e| e.to_string())?;
         let temp = path.with_extension("json.tmp");
-        std::fs::write(&temp, text).map_err(|e| format!("No se pudo guardar: {e}"))?;
-        std::fs::rename(&temp, &path).map_err(|e| format!("No se pudo guardar: {e}"))
+        std::fs::write(&temp, text).map_err(|e| tf!("No se pudo guardar: {e}", e = e))?;
+        std::fs::rename(&temp, &path).map_err(|e| tf!("No se pudo guardar: {e}", e = e))
     }
 
     pub fn folder_path(&self) -> PathBuf {
@@ -326,6 +331,7 @@ pub enum Key {
     YtDlp,
     Ffmpeg,
     Deno,
+    Language,
     Mouse,
 }
 
@@ -447,6 +453,14 @@ pub struct SettingsForm {
     pub context: Context,
 }
 
+/// Posición en la lista de Idioma: 0 es automático.
+fn language_index(code: &str) -> usize {
+    Lang::ALL
+        .iter()
+        .position(|lang| lang.code() == code)
+        .map_or(0, |i| i + 1)
+}
+
 fn labels<T>(table: &[(T, &str)]) -> Vec<Opt> {
     table.iter().map(|(_, label)| Opt::new(*label)).collect()
 }
@@ -484,28 +498,34 @@ impl SettingsForm {
         if d.folder.trim().is_empty() || !d.folder_path().is_absolute() {
             return Some((
                 Key::Folder,
-                format!("Usa una carpeta como {}.", crate::form::FOLDER_EXAMPLE),
+                tf!(
+                    "Usa una carpeta como {0}.",
+                    0 = tr(crate::form::FOLDER_EXAMPLE)
+                ),
             ));
         }
         if !d.rate_limit.trim().is_empty() && !rate_ok(d.rate_limit.trim()) {
             return Some((
                 Key::RateLimit,
-                "Escribe un número y K, M o G, por ejemplo 5M o 750K.".into(),
+                tr("Escribe un número y K, M o G, por ejemplo 5M o 750K.").into(),
             ));
         }
         let proxy = d.proxy.trim();
         if !proxy.is_empty() && !proxy.contains("://") {
             return Some((
                 Key::Proxy,
-                "Incluye el tipo, por ejemplo socks5://127.0.0.1:1080.".into(),
+                tr("Incluye el tipo, por ejemplo socks5://127.0.0.1:1080.").into(),
             ));
         }
         let country = d.region.len() == 2 && d.region.chars().all(|c| c.is_ascii_uppercase());
         if !(country || matches!(d.region.as_str(), "" | "never")) {
-            return Some((Key::Country, "Dos letras, como US o JP.".into()));
+            return Some((Key::Country, tr("Dos letras, como US o JP.").into()));
         }
         if !d.extractor_retries.trim().is_empty() && number(&d.extractor_retries, 100).is_none() {
-            return Some((Key::ExtractorRetries, "Un número entero de 0 a 100.".into()));
+            return Some((
+                Key::ExtractorRetries,
+                tr("Un número entero de 0 a 100.").into(),
+            ));
         }
         for (key, path) in [
             (Key::YtDlp, &d.yt_dlp),
@@ -513,14 +533,14 @@ impl SettingsForm {
             (Key::Deno, &d.deno),
         ] {
             if !path.trim().is_empty() && !expand_home(path.trim()).is_file() {
-                return Some((key, "No se encontró ese archivo.".into()));
+                return Some((key, tr("No se encontró ese archivo.").into()));
             }
         }
         if !d.cookie_file.trim().is_empty()
             && d.cookie_browser.is_empty()
             && !expand_home(d.cookie_file.trim()).is_file()
         {
-            return Some((Key::CookieFile, "No se encontró ese archivo.".into()));
+            return Some((Key::CookieFile, tr("No se encontró ese archivo.").into()));
         }
         None
     }
@@ -539,117 +559,126 @@ impl SettingsForm {
             row.error = error_for(key);
             row
         };
-        let mut rows = vec![Row::section("Descargas")];
+        let mut rows = vec![Row::section(tr("Descargas"))];
         rows.push(
             text(
                 Key::Folder,
-                "Carpeta",
+                tr("Carpeta"),
                 &d.folder,
-                crate::form::FOLDER_EXAMPLE,
+                tr(crate::form::FOLDER_EXAMPLE),
             )
-            .hint("Se usa hasta que elijas otra carpeta en una descarga."),
+            .hint(tr("Se usa hasta que elijas otra carpeta en una descarga.")),
         );
         rows.push(
             Row::new(
                 Key::FileName,
-                "Nombre de archivo",
+                tr("Nombre de archivo"),
                 Control::Choice(
                     FILE_NAMES.iter().map(|s| Opt::new(*s)).collect(),
                     d.file_name,
                 ),
             )
-            .hint("Los emojis se quitan y los nombres muy largos se acortan."),
+            .hint(tr(
+                "Los emojis se quitan y los nombres muy largos se acortan.",
+            )),
         );
         rows.push(Row::new(
             Key::Mode,
-            "Tipo",
+            tr("Tipo"),
             Control::Choice(
-                vec![Opt::new("Video"), Opt::new("Solo audio")],
+                vec![Opt::new(tr("Video")), Opt::new(tr("Solo audio"))],
                 usize::from(d.audio),
             ),
         ));
         rows.push(Row::new(
             Key::Quality,
-            "Calidad",
+            tr("Calidad"),
             Control::Choice(labels(&QUALITIES), d.quality_index()),
         ));
         rows.push(
             Row::new(
                 Key::Parallel,
-                "Descargas a la vez",
+                tr("Descargas a la vez"),
                 Control::Choice(
                     ["1", "2", "3", "4"].iter().map(|s| Opt::new(*s)).collect(),
                     usize::from(d.parallel.clamp(1, 4) - 1),
                 ),
             )
-            .hint("Más descargas juntas usan más ancho de banda y algunos sitios las limitan."),
+            .hint(tr(
+                "Más descargas juntas usan más ancho de banda y algunos sitios las limitan.",
+            )),
         );
         rows.push(
             Row::new(
                 Key::DownloadTime,
                 "",
                 Control::Toggle(
-                    "Fechar archivos con la hora de descarga".into(),
+                    tr("Fechar archivos con la hora de descarga").into(),
                     d.download_time,
                 ),
             )
-            .hint("Desmarcado: el archivo lleva la fecha de subida del video, como hace yt-dlp."),
+            .hint(tr(
+                "Desmarcado: el archivo lleva la fecha de subida del video, como hace yt-dlp.",
+            )),
         );
 
-        rows.push(Row::section("Red"));
+        rows.push(Row::section(tr("Red")));
         rows.push(
-            text(Key::Retries, "Reintentos", &d.retries.to_string(), "10")
-                .hint("Intentos para una descarga completa (0 a 100)."),
+            text(Key::Retries, tr("Reintentos"), &d.retries.to_string(), "10")
+                .hint(tr("Intentos para una descarga completa (0 a 100).")),
         );
         rows.push(
             text(
                 Key::FragmentRetries,
-                "Reintentos por parte",
+                tr("Reintentos por parte"),
                 &d.fragment_retries.to_string(),
                 "10",
             )
-            .hint("Intentos para cada parte de un video que se baja por partes (0 a 100)."),
+            .hint(tr(
+                "Intentos para cada parte de un video que se baja por partes (0 a 100).",
+            )),
         );
         rows.push(
             text(
                 Key::RateLimit,
-                "Límite de velocidad",
+                tr("Límite de velocidad"),
                 &d.rate_limit,
-                "Sin límite, o 5M, 750K",
+                tr("Sin límite, o 5M, 750K"),
             )
-            .hint("Bytes por segundo: K, M o G."),
+            .hint(tr("Bytes por segundo: K, M o G.")),
         );
         rows.push(
-            text(Key::Proxy, "Proxy", &d.proxy, "socks5://127.0.0.1:1080")
-                .hint("Una dirección sin usuario ni contraseña; no se guardan credenciales."),
+            text(Key::Proxy, "Proxy", &d.proxy, "socks5://127.0.0.1:1080").hint(tr(
+                "Una dirección sin usuario ni contraseña; no se guardan credenciales.",
+            )),
         );
         rows.push(
             Row::new(
                 Key::CookieBrowser,
-                "Cookies del navegador",
+                tr("Cookies del navegador"),
                 Control::Choice(labels(&BROWSERS), index_of(&BROWSERS, &d.cookie_browser.as_str())),
             )
-            .hint("yt-dlp usa tu sesión del navegador para videos privados o con restricción de edad."),
+            .hint(tr("yt-dlp usa tu sesión del navegador para videos privados o con restricción de edad.")),
         );
         let mut cookie_file = text(
             Key::CookieFile,
-            "Archivo de cookies",
+            tr("Archivo de cookies"),
             &d.cookie_file,
-            "cookies.txt en formato Netscape",
+            tr("cookies.txt en formato Netscape"),
         )
         .disabled(!d.cookie_browser.is_empty())
-        .hint("yt-dlp lee el archivo; vget no copia su contenido.");
+        .hint(tr("yt-dlp lee el archivo; vget no copia su contenido."));
         if !d.cookie_browser.is_empty() {
-            cookie_file = cookie_file.help("Se usan las cookies del navegador.");
+            cookie_file = cookie_file.help(tr("Se usan las cookies del navegador."));
         }
         rows.push(cookie_file);
         rows.push(
             Row::new(
                 Key::Impersonate,
-                "Hacerse pasar por",
+                tr("Hacerse pasar por"),
                 Control::Choice(labels(&IMPERSONATE), index_of(&IMPERSONATE, &d.impersonate.as_str())),
             )
-            .hint("Algunos sitios bloquean descargadores: así las peticiones parecen del navegador elegido."),
+            .hint(tr("Algunos sitios bloquean descargadores: así las peticiones parecen del navegador elegido.")),
         );
         let region = match d.region.as_str() {
             "" => 0,
@@ -659,29 +688,35 @@ impl SettingsForm {
         rows.push(
             Row::new(
                 Key::Region,
-                "Región",
+                tr("Región"),
                 Control::Choice(
-                    vec![Opt::new("Automática"), Opt::new("No"), Opt::new("Un país")],
+                    vec![
+                        Opt::new(tr("Automática")),
+                        Opt::new(tr("No")),
+                        Opt::new(tr("Un país")),
+                    ],
                     region,
                 ),
             )
-            .hint("Pide a los sitios que te traten como si estuvieras en otro país."),
+            .hint(tr(
+                "Pide a los sitios que te traten como si estuvieras en otro país.",
+            )),
         );
         if region == 2 {
             rows.push(
-                text(Key::Country, "Código de país", &d.region, "US")
+                text(Key::Country, tr("Código de país"), &d.region, "US")
                     .indent()
-                    .hint("Dos letras, como US, ES o JP."),
+                    .hint(tr("Dos letras, como US, ES o JP.")),
             );
         }
         rows.push(Row::new(
             Key::Ip,
-            "Versión de IP",
+            tr("Versión de IP"),
             Control::Choice(
                 vec![
-                    Opt::new("Automática"),
-                    Opt::new("Solo IPv4"),
-                    Opt::new("Solo IPv6"),
+                    Opt::new(tr("Automática")),
+                    Opt::new(tr("Solo IPv4")),
+                    Opt::new(tr("Solo IPv6")),
                 ],
                 match d.ip {
                     4 => 1,
@@ -692,76 +727,92 @@ impl SettingsForm {
         ));
         rows.push(Row::new(
             Key::Timeout,
-            "Tiempo de espera",
+            tr("Tiempo de espera"),
             Control::Choice(labels(&TIMEOUTS), index_of(&TIMEOUTS, &d.timeout)),
         ));
         rows.push(
             Row::new(
                 Key::Pause,
-                "Pausa entre peticiones",
+                tr("Pausa entre peticiones"),
                 Control::Choice(labels(&PAUSES), index_of(&PAUSES, &d.sleep_requests)),
             )
-            .hint("Hace un poco más lento el análisis y la descarga para que el sitio no limite."),
+            .hint(tr(
+                "Hace un poco más lento el análisis y la descarga para que el sitio no limite.",
+            )),
         );
         rows.push(
             Row::new(
                 Key::Chunks,
-                "Descargar por partes",
+                tr("Descargar por partes"),
                 Control::Choice(labels(&CHUNKS), index_of(&CHUNKS, &d.chunk_mb)),
             )
-            .hint(
+            .hint(tr(
                 "Pide los archivos grandes en partes más chicas; algunos sitios las frenan menos.",
-            ),
+            )),
         );
         rows.push(
             text(
                 Key::ExtractorRetries,
-                "Reintentos de página",
+                tr("Reintentos de página"),
                 &d.extractor_retries,
                 "3",
             )
-            .hint("Intentos extra si la página del sitio falla al analizar."),
+            .hint(tr(
+                "Intentos extra si la página del sitio falla al analizar.",
+            )),
         );
         rows.push(
             Row::new(
                 Key::Legacy,
                 "",
-                Control::Toggle("Conexiones con servidores antiguos".into(), d.legacy),
+                Control::Toggle(tr("Conexiones con servidores antiguos").into(), d.legacy),
             )
-            .hint("Permite servidores HTTPS viejos que la seguridad actual rechaza."),
+            .hint(tr(
+                "Permite servidores HTTPS viejos que la seguridad actual rechaza.",
+            )),
         );
 
         self.engine_rows(&mut rows, &error_for);
         self.gpu_rows(&mut rows);
 
-        rows.push(Row::section("Apariencia"));
+        rows.push(Row::section(tr("Apariencia")));
+        let mut languages = vec![Opt::new(tf!("Automático ({0})", 0 = i18n::system().name()))];
+        languages.extend(Lang::ALL.iter().map(|lang| Opt::plain(lang.name())));
+        rows.push(
+            Row::new(
+                Key::Language,
+                tr("Idioma"),
+                Control::Choice(languages, language_index(&d.language)),
+            )
+            .hint(tr("Automático usa el idioma de tu sistema.")),
+        );
         rows.push(
             Row::new(
                 Key::Mouse,
-                "Mouse",
-                Control::Toggle("Clic y rueda".into(), d.mouse),
+                tr("Mouse"),
+                Control::Toggle(tr("Clic y rueda").into(), d.mouse),
             )
-            .hint("Con el mouse activo, mantén Shift para seleccionar texto. Desmarcado, el mouse queda para la terminal."),
+            .hint(tr("Con el mouse activo, mantén Shift para seleccionar texto. Desmarcado, el mouse queda para la terminal.")),
         );
         rows
     }
 
     fn engine_rows(&self, rows: &mut Vec<Row>, error_for: &dyn Fn(Key) -> Option<String>) {
         use crate::tools::{Component, State};
-        rows.push(Row::section("Motor de descarga"));
+        rows.push(Row::section(tr("Motor de descarga")));
         rows.push(
             Row::info(
                 "",
                 vec![(
-                    "Siempre la última versión oficial, revisada con su SHA-256.".into(),
+                    tr("Siempre la última versión oficial, revisada con su SHA-256.").into(),
                     Tone::Muted,
                 )],
             )
-            .help("Los programas del PATH nunca se usan solos."),
+            .help(tr("Los programas del PATH nunca se usan solos.")),
         );
         const SPINNER: &str = "⟳";
         match &self.context.tools {
-            None => rows.push(Row::info("", vec![("Revisando…".into(), Tone::Muted)])),
+            None => rows.push(Row::info("", vec![(tr("Revisando…").into(), Tone::Muted)])),
             Some(tools) => {
                 for row in &tools.rows {
                     let custom = match row.component {
@@ -770,20 +821,27 @@ impl SettingsForm {
                         Component::Deno => !self.saved.deno.trim().is_empty(),
                     };
                     let (state, tone) = match &row.state {
-                        _ if custom => ("Propio".to_string(), Tone::Normal),
-                        State::UpToDate => ("● Al día".into(), Tone::Strong),
-                        State::Checking => (format!("{SPINNER} Revisando"), Tone::Muted),
+                        _ if custom => (tr("Propio").to_string(), Tone::Normal),
+                        State::UpToDate => (tr("● Al día").into(), Tone::Strong),
+                        State::Checking => {
+                            (tf!("{SPINNER} Revisando", SPINNER = SPINNER), Tone::Muted)
+                        }
                         State::Downloading { done, total } => {
                             let p = if *total > 0 { done * 100 / total } else { 0 };
-                            (format!("{SPINNER} Bajando {p}%"), Tone::Strong)
+                            (
+                                tf!("{SPINNER} Bajando {p}%", SPINNER = SPINNER, p = p),
+                                Tone::Strong,
+                            )
                         }
-                        State::Installing => (format!("{SPINNER} Instalando"), Tone::Strong),
-                        State::Unverified(_) => ("◐ Sin confirmar".into(), Tone::Normal),
-                        State::Failed(_) => ("✕ Error".into(), Tone::Strong),
+                        State::Installing => {
+                            (tf!("{SPINNER} Instalando", SPINNER = SPINNER), Tone::Strong)
+                        }
+                        State::Unverified(_) => (tr("◐ Sin confirmar").into(), Tone::Normal),
+                        State::Failed(_) => (tr("✕ Error").into(), Tone::Strong),
                     };
                     let version = row.local.clone().unwrap_or_else(|| "—".into());
                     let name = match row.component {
-                        Component::Ffmpeg => "FFmpeg y FFprobe",
+                        Component::Ffmpeg => tr("FFmpeg y FFprobe"),
                         other => other.label(),
                     };
                     let mut info = Row::info(
@@ -821,19 +879,19 @@ impl SettingsForm {
                         Key::Update,
                         "",
                         Control::Button(if busy {
-                            "Revisando…".into()
+                            tr("Revisando…").into()
                         } else {
-                            "Buscar actualizaciones".into()
+                            tr("Buscar actualizaciones").into()
                         }),
                     )
                     .disabled(busy)
-                    .hint("Baja la versión más nueva de cada programa si hay una."),
+                    .hint(tr("Baja la versión más nueva de cada programa si hay una.")),
                 );
                 rows.push(
                     Row::new(
                         Key::OpenTools,
                         "",
-                        Control::Button("Abrir la carpeta".into()),
+                        Control::Button(tr("Abrir la carpeta").into()),
                     )
                     .hint(format!(
                         "{} · {} {}",
@@ -848,7 +906,7 @@ impl SettingsForm {
             let mut row = Row::new(
                 key,
                 label,
-                Control::Text(value.into(), "El que instala vget"),
+                Control::Text(value.into(), tr("El que instala vget")),
             )
             .hint(hint);
             row.error = error_for(key);
@@ -856,37 +914,37 @@ impl SettingsForm {
         };
         path_row(
             Key::YtDlp,
-            "yt-dlp propio",
+            tr("yt-dlp propio"),
             &self.draft.yt_dlp,
-            "Un ejecutable en el que confíes. Vacío usa el de vget.",
+            tr("Un ejecutable en el que confíes. Vacío usa el de vget."),
         );
         path_row(
             Key::Ffmpeg,
-            "FFmpeg propio",
+            tr("FFmpeg propio"),
             &self.draft.ffmpeg,
-            "FFprobe se toma de la misma carpeta.",
+            tr("FFprobe se toma de la misma carpeta."),
         );
         path_row(
             Key::Deno,
-            "Deno propio",
+            tr("Deno propio"),
             &self.draft.deno,
-            "Vacío usa el de vget.",
+            tr("Vacío usa el de vget."),
         );
     }
 
     fn gpu_rows(&self, rows: &mut Vec<Row>) {
         use crate::hw::{Codec, Status};
         let gpu = &self.context.gpu;
-        rows.push(Row::section("Aceleración por GPU"));
+        rows.push(Row::section(tr("Aceleración por GPU")));
         let (summary, help) = match &gpu.status {
-            Status::Checking => ("Revisando…".to_string(), None),
+            Status::Checking => (tr("Revisando…").to_string(), None),
             Status::Ready => (
                 gpu.vendors(),
-                Some(format!("{} está lista para convertir.", gpu.vendors())),
+                Some(tf!("{0} está lista para convertir.", 0 = gpu.vendors())),
             ),
-            Status::Unavailable(why) => ("No disponible".to_string(), Some(why.clone())),
+            Status::Unavailable(why) => (tr("No disponible").to_string(), Some(why.clone())),
         };
-        let mut row = Row::info("Codificador", vec![(summary, Tone::Normal)]);
+        let mut row = Row::info(tr("Codificador"), vec![(summary, Tone::Normal)]);
         if let Some(help) = help {
             row = row.help(help);
         }
@@ -897,15 +955,18 @@ impl SettingsForm {
                 .filter(|c| gpu.encoders.iter().any(|e| e.codec == *c))
                 .map(Codec::label)
                 .collect();
-            rows.push(Row::info("Códecs", vec![(codecs.join(", "), Tone::Normal)]));
+            rows.push(Row::info(
+                tr("Códecs"),
+                vec![(codecs.join(", "), Tone::Normal)],
+            ));
             let decode = gpu.encoders.iter().any(|e| e.decode.is_some());
             rows.push(Row::info(
-                "Leer con la GPU",
+                tr("Leer con la GPU"),
                 vec![(
                     if decode {
-                        "Disponible"
+                        tr("Disponible")
                     } else {
-                        "No disponible"
+                        tr("No disponible")
                     }
                     .into(),
                     Tone::Normal,
@@ -915,7 +976,7 @@ impl SettingsForm {
         let cpu: Vec<&str> = gpu.cpu.iter().map(|c| c.label()).collect();
         rows.push(
             Row::info(
-                "Procesador",
+                tr("Procesador"),
                 vec![(
                     if cpu.is_empty() {
                         "—".to_string()
@@ -925,7 +986,7 @@ impl SettingsForm {
                     Tone::Normal,
                 )],
             )
-            .help("Códecs que FFmpeg puede convertir sin GPU."),
+            .help(tr("Códecs que FFmpeg puede convertir sin GPU.")),
         );
     }
 
@@ -971,7 +1032,7 @@ impl SettingsForm {
             .find(|r| r.key == Some(key))
             .map(|r| r.label)
             .filter(|l| !l.is_empty())
-            .unwrap_or_else(|| "Opciones".into())
+            .unwrap_or_else(|| tr("Opciones").into())
     }
 
     pub fn options(&self, key: Key) -> (Vec<Opt>, usize) {
@@ -989,7 +1050,7 @@ impl SettingsForm {
             .and_then(|r| r.hint)
             .unwrap_or_default();
         if key == Key::Folder {
-            format!("{base} Tab completa el nombre de la carpeta.")
+            tf!("{base} Tab completa el nombre de la carpeta.", base = base)
         } else {
             base
         }
@@ -999,6 +1060,11 @@ impl SettingsForm {
         let d = &mut self.draft;
         match key {
             Key::FileName => d.file_name = index.min(FILE_NAMES.len() - 1),
+            Key::Language => {
+                d.language = index
+                    .checked_sub(1)
+                    .map_or_else(String::new, |i| Lang::ALL[i].code().into())
+            }
             Key::Mode => d.audio = index == 1,
             Key::Quality => d.quality = QUALITIES[index].0.into(),
             Key::Parallel => d.parallel = index as u8 + 1,
@@ -1047,7 +1113,7 @@ impl SettingsForm {
             }
             Key::Retries | Key::FragmentRetries => {
                 let Some(n) = number(&value, 100) else {
-                    self.notice = Some("Un número entero de 0 a 100".into());
+                    self.notice = Some(tr("Un número entero de 0 a 100").into());
                     return;
                 };
                 if key == Key::Retries {
@@ -1071,13 +1137,13 @@ impl SettingsForm {
     fn save(&mut self) -> Effect {
         if let Some((key, error)) = self.problem() {
             self.focus = key;
-            self.notice = Some(format!("No se guardó: {error}"));
+            self.notice = Some(tf!("No se guardó: {error}", error = error));
             return Effect::None;
         }
         match save(self.draft.clone()) {
             Ok(()) => {
                 self.saved = self.draft.clone();
-                self.notice = Some("Ajustes guardados".into());
+                self.notice = Some(tr("Ajustes guardados").into());
                 Effect::Saved
             }
             Err(error) => {
@@ -1129,7 +1195,7 @@ impl SettingsForm {
                 KeyCode::Esc => return Effect::None,
                 KeyCode::Char('y') if ctrl => {
                     crate::clipboard::copy(&text.value());
-                    self.notice = Some("Texto copiado".into());
+                    self.notice = Some(tr("Texto copiado").into());
                 }
                 KeyCode::Char('v') if ctrl => {
                     if let Some(pasted) = crate::clipboard::paste() {
@@ -1155,7 +1221,8 @@ impl SettingsForm {
                 if self.dirty() && !self.confirm_leave {
                     self.confirm_leave = true;
                     self.notice = Some(
-                        "Hay cambios sin guardar: Ctrl+S guarda, Esc otra vez los descarta".into(),
+                        tr("Hay cambios sin guardar: Ctrl+S guarda, Esc otra vez los descarta")
+                            .into(),
                     );
                     Effect::None
                 } else {
@@ -1166,7 +1233,7 @@ impl SettingsForm {
             KeyCode::Char('y') if ctrl => {
                 if let Some(Control::Text(value, _)) = self.control(self.focus) {
                     crate::clipboard::copy(&value);
-                    self.notice = Some("Texto copiado".into());
+                    self.notice = Some(tr("Texto copiado").into());
                 }
                 Effect::None
             }

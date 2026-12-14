@@ -11,6 +11,7 @@
 //! - FFmpeg en macOS: ffmpeg.martin-riedl.de (firmado y notarizado), un `.sha256` por archivo.
 
 use super::Component;
+use crate::i18n::tf;
 
 const YTDLP: &str = "https://github.com/yt-dlp/yt-dlp/releases";
 const DENO: &str = "https://github.com/denoland/deno/releases";
@@ -131,7 +132,7 @@ fn deno(agent: &ureq::Agent, platform: Platform) -> Result<Release, String> {
     let tag = tag_from_url(&sum_url)?;
     // En Windows este archivo es la salida de Get-FileHash, no el formato de sha256sum.
     let sha256 = first_hash(&get_text(agent, &sum_url)?)
-        .ok_or_else(|| format!("No hay SHA-256 en {sum_url}"))?;
+        .ok_or_else(|| tf!("No hay SHA-256 en {sum_url}", sum_url = sum_url))?;
     let inside = if platform.os == Os::Windows {
         "deno.exe"
     } else {
@@ -170,7 +171,13 @@ fn ffmpeg_builds(agent: &ureq::Agent, platform: Platform) -> Result<Release, Str
             wanted.then(|| (version.to_string(), name.to_string(), hash.to_lowercase()))
         })
         .max_by_key(|(version, _, _)| version_key(version))
-        .ok_or_else(|| format!("No hay FFmpeg estable para {target} en {sums_url}"))?;
+        .ok_or_else(|| {
+            tf!(
+                "No hay FFmpeg estable para {target} en {sums_url}",
+                target = target,
+                sums_url = sums_url
+            )
+        })?;
     let folder = name.trim_end_matches(ext);
     Ok(Release {
         version,
@@ -200,18 +207,23 @@ fn ffmpeg_macos(agent: &ureq::Agent, platform: Platform) -> Result<Release, Stri
     let folder = ffmpeg_url
         .rsplit_once('/')
         .map(|(folder, _)| folder.to_string())
-        .ok_or_else(|| format!("Enlace inesperado: {ffmpeg_url}"))?;
+        .ok_or_else(|| tf!("Enlace inesperado: {ffmpeg_url}", ffmpeg_url = ffmpeg_url))?;
     let version = folder
         .rsplit('/')
         .next()
         .and_then(|last| last.split_once('_'))
         .map(|(_, version)| version.to_string())
-        .ok_or_else(|| format!("No se encontró la versión en {ffmpeg_url}"))?;
+        .ok_or_else(|| {
+            tf!(
+                "No se encontró la versión en {ffmpeg_url}",
+                ffmpeg_url = ffmpeg_url
+            )
+        })?;
     let mut artifacts = Vec::new();
     for tool in ["ffmpeg", "ffprobe"] {
         let url = format!("{folder}/{tool}.zip");
         let sha256 = first_hash(&get_text(agent, &format!("{url}.sha256"))?)
-            .ok_or_else(|| format!("No hay SHA-256 para {url}"))?;
+            .ok_or_else(|| tf!("No hay SHA-256 para {url}", url = url))?;
         artifacts.push(Artifact {
             url,
             sha256,
@@ -232,13 +244,13 @@ fn redirect_target(agent: &ureq::Agent, url: &str) -> Result<String, String> {
         .call()
         .map_err(|error| short_error(url, error))?;
     if !response.status().is_redirection() {
-        return Err(format!("{url} respondió {}", response.status()));
+        return Err(tf!("{url} respondió {0}", url = url, 0 = response.status()));
     }
     let location = response
         .headers()
         .get("location")
         .and_then(|value| value.to_str().ok())
-        .ok_or_else(|| format!("{url} no indicó a dónde redirige"))?;
+        .ok_or_else(|| tf!("{url} no indicó a dónde redirige", url = url))?;
     Ok(absolute(url, location))
 }
 
@@ -260,7 +272,7 @@ fn get_text(agent: &ureq::Agent, url: &str) -> Result<String, String> {
         .call()
         .map_err(|error| short_error(url, error))?;
     if !response.status().is_success() {
-        return Err(format!("{url} respondió {}", response.status()));
+        return Err(tf!("{url} respondió {0}", url = url, 0 = response.status()));
     }
     response
         .body_mut()
@@ -282,7 +294,7 @@ fn tag_from_url(url: &str) -> Result<String, String> {
         .and_then(|rest| rest.split('/').next())
         .filter(|tag| !tag.is_empty())
         .map(str::to_string)
-        .ok_or_else(|| format!("No se encontró la versión en {url}"))
+        .ok_or_else(|| tf!("No se encontró la versión en {url}", url = url))
 }
 
 /// Busca el hash de `name` en un archivo con líneas `<hash>  <nombre>`.
@@ -291,7 +303,7 @@ fn sum_for(sums: &str, name: &str) -> Result<String, String> {
         .filter_map(|line| line.split_once(char::is_whitespace))
         .find(|(_, file)| file.trim().trim_start_matches('*') == name)
         .map(|(hash, _)| hash.to_lowercase())
-        .ok_or_else(|| format!("{name} no aparece en la lista de sumas"))
+        .ok_or_else(|| tf!("{name} no aparece en la lista de sumas", name = name))
 }
 
 /// El primer SHA-256 (64 caracteres hexadecimales) que aparezca en el texto.

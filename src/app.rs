@@ -1,3 +1,4 @@
+use crate::i18n::{tf, tr};
 use std::time::Instant;
 
 use ratatui::crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
@@ -56,14 +57,14 @@ pub enum DetailAction {
 impl DetailAction {
     pub fn label(self) -> &'static str {
         match self {
-            DetailAction::Open => "Abrir archivo",
-            DetailAction::Folder => "Mostrar en carpeta",
-            DetailAction::CopyLink => "Copiar enlace",
-            DetailAction::CopyDetails => "Copiar detalles",
-            DetailAction::Retry => "Reintentar",
-            DetailAction::Cancel => "Cancelar",
-            DetailAction::Remove => "Quitar de la lista",
-            DetailAction::Delete => "Borrar archivo",
+            DetailAction::Open => tr("Abrir archivo"),
+            DetailAction::Folder => tr("Mostrar en carpeta"),
+            DetailAction::CopyLink => tr("Copiar enlace"),
+            DetailAction::CopyDetails => tr("Copiar detalles"),
+            DetailAction::Retry => tr("Reintentar"),
+            DetailAction::Cancel => tr("Cancelar"),
+            DetailAction::Remove => tr("Quitar de la lista"),
+            DetailAction::Delete => tr("Borrar archivo"),
         }
     }
 }
@@ -415,9 +416,9 @@ impl App {
                 self.screen = Screen::Home;
                 self.focus = Focus::Input;
                 self.status = Some(if now {
-                    format!("Descargando: {title}")
+                    tf!("Descargando: {title}", title = title)
                 } else {
-                    format!("En la cola: {title}")
+                    tf!("En la cola: {title}", title = title)
                 });
             }
         }
@@ -434,9 +435,9 @@ impl App {
             .map(|row| row.component.label())
             .collect();
         if !failed.is_empty() && self.screen == Screen::Home {
-            self.status = Some(format!(
-                "No se pudo instalar {} · S para ver Ajustes",
-                failed.join(", ")
+            self.status = Some(tf!(
+                "No se pudo instalar {0} · S para ver Ajustes",
+                0 = failed.join(", ")
             ));
         }
     }
@@ -446,7 +447,7 @@ impl App {
         if !self.tools().finished {
             self.screen = Screen::Updating(Instant::now());
         } else if self.jobs().iter().any(|j| j.state.active()) {
-            self.status = Some("Espera a que terminen las descargas para actualizar".into());
+            self.status = Some(tr("Espera a que terminen las descargas para actualizar").into());
         } else {
             self.tools = tools::start();
             self.after_update = Screen::Settings;
@@ -568,7 +569,7 @@ impl App {
             KeyCode::Char('y') if ctrl => {
                 if !self.input.is_empty() {
                     crate::clipboard::copy(&self.input.value());
-                    self.status = Some("Enlace copiado".into());
+                    self.status = Some(tr("Enlace copiado").into());
                 }
             }
             KeyCode::Char('v') if ctrl => {
@@ -735,11 +736,11 @@ impl App {
             }
             DetailAction::CopyLink => {
                 crate::clipboard::copy(&job.request.url);
-                notice(self, "Enlace copiado");
+                notice(self, tr("Enlace copiado"));
             }
             DetailAction::CopyDetails => {
                 crate::clipboard::copy(&crate::ui::details_text(job));
-                notice(self, "Detalles copiados (incluye el registro)");
+                notice(self, tr("Detalles copiados (incluye el registro)"));
             }
             DetailAction::Retry => {
                 queue::retry(&self.queue, job.id);
@@ -747,7 +748,7 @@ impl App {
             }
             DetailAction::Cancel => {
                 queue::cancel_or_remove(&self.queue, job.id);
-                notice(self, "Cancelando…");
+                notice(self, tr("Cancelando…"));
             }
             DetailAction::Remove => {
                 if job.state.finished() {
@@ -761,7 +762,7 @@ impl App {
                     if let Some(details) = self.details.as_mut() {
                         details.confirm_delete = true;
                         details.notice =
-                            Some("Enter otra vez para borrar el archivo del disco".into());
+                            Some(tr("Enter otra vez para borrar el archivo del disco").into());
                     }
                     return;
                 }
@@ -778,9 +779,9 @@ impl App {
                 queue::cancel_or_remove(&self.queue, job.id);
                 self.details = None;
                 self.status = Some(if deleted > 0 {
-                    format!("Archivo borrado: {}", job.request.title)
+                    tf!("Archivo borrado: {0}", 0 = job.request.title)
                 } else {
-                    "No se pudo borrar el archivo (¿ya no existe?)".into()
+                    tr("No se pudo borrar el archivo (¿ya no existe?)").into()
                 });
             }
         }
@@ -802,10 +803,14 @@ impl App {
             self.quit = true;
         } else {
             self.confirm_quit = true;
-            self.status = Some(format!(
-                "{active} descarga{} sin terminar · Esc otra vez para salir y cancelar",
-                if active == 1 { "" } else { "s" }
-            ));
+            self.status = Some(if active == 1 {
+                tr("1 descarga sin terminar · Esc otra vez para salir y cancelar").to_string()
+            } else {
+                tf!(
+                    "{active} descargas sin terminar · Esc otra vez para salir y cancelar",
+                    active = active
+                )
+            });
         }
     }
 
@@ -834,11 +839,11 @@ impl App {
         let url = self.input.value();
         let url = url.trim();
         if url.is_empty() {
-            self.status = Some("Primero pega un enlace".to_string());
+            self.status = Some(tr("Primero pega un enlace").to_string());
         } else if !(url.starts_with("http://") || url.starts_with("https://")) {
-            self.status = Some("El enlace debe empezar con http:// o https://".to_string());
+            self.status = Some(tr("El enlace debe empezar con http:// o https://").to_string());
         } else if !self.tools().row(Component::YtDlp).usable() {
-            self.status = Some("yt-dlp todavía se está preparando".to_string());
+            self.status = Some(tr("yt-dlp todavía se está preparando").to_string());
         } else {
             self.status = None;
             self.error = None;

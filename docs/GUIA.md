@@ -159,7 +159,8 @@ la carpeta de `VGET_CONFIG_DIR`:
   (FFprobe se toma de la carpeta del FFmpeg propio).
 - **Aceleración por GPU**: codificador, códecs, si puede leer con la GPU y
   los códecs que convierte el procesador.
-- **Apariencia**: mouse.
+- **Apariencia**: idioma (automático usa el del sistema; si vget no lo tiene,
+  inglés) y mouse.
 - ↑↓ mover · ←→ cambiar · Espacio abrir la lista, marcar o editar · Enter
   editar o pulsar · Ctrl+S guardar · Esc volver (con cambios sin guardar pide
   otro Esc). Debajo de la fila enfocada sale su explicación; un valor que no
@@ -209,3 +210,14 @@ Ctrl+C sale desde cualquier pantalla.
 - `src/tools/install.rs`: descarga, SHA-256 e instalación
 - `assets/logo.txt`: logo
 - `assets/vget.ico` y `build.rs`: icono del `.exe` de Windows
+- `src/folders.rs`: carpetas del usuario según el sistema
+- `src/i18n.rs`: idioma del sistema y traducciones
+- `assets/i18n/*.json`: un archivo por idioma, con el texto en español como clave
+
+## Idiomas
+
+Para corregir una traducción, edita su archivo en `assets/i18n`. Los datos entre
+llaves, como `{total}`, tienen que quedar igual. Los tests avisan si falta algún
+texto o dato. Para probar un idioma sin cambiar los Ajustes:
+
+    VGET_LANG=de vget

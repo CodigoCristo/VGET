@@ -7,6 +7,7 @@
 //! El formulario es una lista de filas. Cada fila con `field` se puede
 //! enfocar; las demás son notas (ayudas, errores o el resultado).
 
+use crate::i18n::{tf, tr};
 use std::path::{Path, PathBuf};
 
 use ratatui::crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
@@ -231,6 +232,15 @@ pub struct Opt {
 impl Opt {
     pub fn new(label: impl Into<String>) -> Self {
         Self {
+            // Los textos fijos de las listas (QUALITIES, FPS…) se traducen aquí.
+            label: tr(&label.into()).to_string(),
+            group: None,
+            disabled: false,
+        }
+    }
+    /// Sin traducir: los nombres de los idiomas van cada uno en el suyo.
+    pub fn plain(label: &str) -> Self {
+        Self {
             label: label.into(),
             group: None,
             disabled: false,
@@ -343,13 +353,13 @@ impl Convert {
     /// "H.265 con la GPU, con fotogramas constantes"
     pub fn describe(&self) -> String {
         let engine = match self.engine {
-            Engine::Cpu { .. } => "con el procesador",
-            Engine::Gpu { .. } => "con la GPU",
+            Engine::Cpu { .. } => tr("con el procesador"),
+            Engine::Gpu { .. } => tr("con la GPU"),
         };
         let fps = match self.fps {
             None => String::new(),
-            Some("") => ", con fotogramas constantes".into(),
-            Some(rate) => format!(", a {} fps constantes", fps_text(rate)),
+            Some("") => tr(", con fotogramas constantes").into(),
+            Some(rate) => tf!(", a {0} fps constantes", 0 = fps_text(rate)),
         };
         format!("{} {engine}{fps}", self.codec.label())
     }
@@ -658,25 +668,25 @@ impl Form {
         let mut rows = vec![if self.is_playlist() {
             Row::new(
                 Field::Title,
-                "Carpeta",
-                Control::Text(self.title.clone(), "Carpeta para los videos"),
+                tr("Carpeta"),
+                Control::Text(self.title.clone(), tr("Carpeta para los videos")),
             )
         } else {
             Row::new(
                 Field::Title,
-                "Título",
-                Control::Text(self.title.clone(), "Nombre del archivo"),
+                tr("Título"),
+                Control::Text(self.title.clone(), tr("Nombre del archivo")),
             )
         }];
         if self.info.video_in_list() {
             rows.push(Row::new(
                 Field::Scope,
-                "Este enlace",
+                tr("Este enlace"),
                 self.choice_control(Field::Scope),
             ));
             if !self.info.whole_list {
                 rows.push(Row::note(
-                    "Este video también está en una lista: elige «Toda la lista» para ver sus videos y escoger cuáles bajar.",
+                    tr("Este video también está en una lista: elige «Toda la lista» para ver sus videos y escoger cuáles bajar."),
                     Tone::Help,
                 ));
             }
@@ -686,9 +696,9 @@ impl Form {
             rows.push(
                 Row::new(
                     Field::PlaylistItems,
-                    "Videos",
+                    tr("Videos"),
                     Control::Multi(if reverse {
-                        "Todos, en orden invertido".into()
+                        tr("Todos, en orden invertido").into()
                     } else {
                         self.list.summary()
                     }),
@@ -697,15 +707,12 @@ impl Form {
             );
             if self.list.count() == 0 && !reverse {
                 rows.push(Row::note(
-                    "Marca al menos un video de la lista.",
+                    tr("Marca al menos un video de la lista."),
                     Tone::Error,
                 ));
             } else if self.list.partial {
                 rows.push(Row::note(
-                    format!(
-                        "Se leyeron los primeros {} videos. Con todos marcados también se bajan los que siguen.",
-                        self.list.entries.len()
-                    ),
+                    tf!("Se leyeron los primeros {0} videos. Con todos marcados también se bajan los que siguen.", 0 = self.list.entries.len()),
                     Tone::Help,
                 ));
             }
@@ -713,7 +720,7 @@ impl Form {
         if self.info.has_video {
             rows.push(Row::new(
                 Field::Mode,
-                "Descargar",
+                tr("Descargar"),
                 self.choice_control(Field::Mode),
             ));
         }
@@ -725,7 +732,7 @@ impl Form {
         if self.info.audio_tracks.len() > 1 {
             rows.push(Row::new(
                 Field::AudioTrack,
-                "Pista de audio",
+                tr("Pista de audio"),
                 self.choice_control(Field::AudioTrack),
             ));
         }
@@ -736,9 +743,9 @@ impl Form {
         if self.info.is_live {
             rows.push(Row::new(
                 Field::LiveFromStart,
-                "Directo",
+                tr("Directo"),
                 Control::Toggle(
-                    "Grabar desde el inicio, no desde ahora".into(),
+                    tr("Grabar desde el inicio, no desde ahora").into(),
                     self.live_from_start,
                 ),
             ));
@@ -747,25 +754,25 @@ impl Form {
 
         rows.push(Row::new(
             Field::Folder,
-            "Guardar en",
-            Control::Text(self.folder.clone(), FOLDER_EXAMPLE),
+            tr("Guardar en"),
+            Control::Text(self.folder.clone(), tr(FOLDER_EXAMPLE)),
         ));
         let folder = folders::resolve(&self.folder);
         if !self.folder.trim().is_empty() && !folder.is_dir() {
             rows.push(Row::note(
-                "Esta carpeta no existe todavía; se creará.",
+                tr("Esta carpeta no existe todavía; se creará."),
                 Tone::Help,
             ));
         }
 
         rows.push(Row::new(
             Field::Advanced,
-            "Avanzado",
+            tr("Avanzado"),
             Control::Button(
                 if self.advanced {
-                    "Ocultar opciones avanzadas"
+                    tr("Ocultar opciones avanzadas")
                 } else {
-                    "Mostrar opciones avanzadas"
+                    tr("Mostrar opciones avanzadas")
                 }
                 .into(),
             ),
@@ -778,12 +785,12 @@ impl Form {
         rows.push(Row::new(
             Field::Queue,
             "",
-            Control::Button("Agregar a la cola".into()),
+            Control::Button(tr("Agregar a la cola").into()),
         ));
         rows.push(Row::new(
             Field::DownloadNow,
             "",
-            Control::Button("Descargar ahora".into()),
+            Control::Button(tr("Descargar ahora").into()),
         ));
         rows
     }
@@ -791,7 +798,7 @@ impl Form {
     fn video_rows(&self, rows: &mut Vec<Row>) {
         rows.push(Row::new(
             Field::Quality,
-            "Calidad",
+            tr("Calidad"),
             self.choice_control(Field::Quality),
         ));
         let max = self.info.max_height().unwrap_or(0);
@@ -800,19 +807,20 @@ impl Form {
             .and_then(|(v, _)| v.parse::<u64>().ok());
         if wanted.is_some_and(|w| max > 0 && max < w) {
             rows.push(Row::note(
-                format!("Este video llega hasta {max}p, así que eso obtendrás."),
+                tf!(
+                    "Este video llega hasta {max}p, así que eso obtendrás.",
+                    max = max
+                ),
                 Tone::Help,
             ));
         }
         if self.quality == SINGLE {
             let reach = match self.best_single().and_then(|f| f.height) {
-                Some(h) => format!("aquí llega a {h}p"),
-                None => "depende de cada video".into(),
+                Some(h) => tf!("aquí llega a {h}p", h = h),
+                None => tr("depende de cada video").into(),
             };
             rows.push(Row::note(
-                format!(
-                    "Baja un archivo que ya trae video y audio juntos, sin que FFmpeg tenga que unir nada. Es más rápido pero suele tener menos calidad: {reach}."
-                ),
+                tf!("Baja un archivo que ya trae video y audio juntos, sin que FFmpeg tenga que unir nada. Es más rápido pero suele tener menos calidad: {reach}.", reach = reach),
                 Tone::Help,
             ));
         }
@@ -820,7 +828,7 @@ impl Form {
             rows.push(
                 Row::new(
                     Field::VideoStream,
-                    "Stream de video",
+                    tr("Stream de video"),
                     self.choice_control(Field::VideoStream),
                 )
                 .indent(),
@@ -828,14 +836,14 @@ impl Form {
             rows.push(
                 Row::new(
                     Field::AudioStream,
-                    "Stream de audio",
+                    tr("Stream de audio"),
                     self.choice_control(Field::AudioStream),
                 )
                 .indent(),
             );
             if self.video_stream.is_none() && self.audio_stream.is_none() {
                 rows.push(Row::note(
-                    "Elige al menos un stream de video o de audio.",
+                    tr("Elige al menos un stream de video o de audio."),
                     Tone::Error,
                 ));
             }
@@ -843,14 +851,14 @@ impl Form {
 
         rows.push(Row::new(
             Field::Container,
-            "Formato",
+            tr("Formato"),
             self.choice_control(Field::Container),
         ));
         // Con streams exactos también se puede convertir, si hay video.
         if !self.picking() || self.video_stream.is_some() {
             rows.push(Row::new(
                 Field::Codec,
-                "Códec de video",
+                tr("Códec de video"),
                 self.choice_control(Field::Codec),
             ));
         }
@@ -867,7 +875,7 @@ impl Form {
         rows.push(
             Row::new(
                 Field::ConvertEngine,
-                "Convertir con",
+                tr("Convertir con"),
                 self.choice_control(Field::ConvertEngine),
             )
             .indent(),
@@ -875,33 +883,40 @@ impl Form {
         rows.push(
             Row::new(
                 Field::GpuQuality,
-                "Calidad",
+                tr("Calidad"),
                 self.choice_control(Field::GpuQuality),
             )
             .indent(),
         );
         rows.push(Row::note(
-            "Números más bajos guardan más detalle y pesan más (22 es una buena calidad). El original se borra solo cuando el nuevo archivo está completo.",
+            tr("Números más bajos guardan más detalle y pesan más (22 es una buena calidad). El original se borra solo cuando el nuevo archivo está completo."),
             Tone::Help,
         ));
         if gpu {
             rows.push(Row::note(
-                "La GPU lee y convierte el video; si no puede leerlo, se reintenta solo leyéndolo con el procesador.",
+                tr("La GPU lee y convierte el video; si no puede leerlo, se reintenta solo leyéndolo con el procesador."),
                 Tone::Help,
             ));
         } else {
             rows.push(
                 Row::new(
                     Field::ConvertSpeed,
-                    "Velocidad",
+                    tr("Velocidad"),
                     self.choice_control(Field::ConvertSpeed),
                 )
                 .indent(),
             );
         }
-        rows.push(Row::new(Field::Fps, "Fotogramas", self.choice_control(Field::Fps)).indent());
+        rows.push(
+            Row::new(
+                Field::Fps,
+                tr("Fotogramas"),
+                self.choice_control(Field::Fps),
+            )
+            .indent(),
+        );
         rows.push(Row::note(
-            "Al convertir quedan constantes (CFR): así lo reproducen bien WhatsApp, los celulares y editores como Premiere o DaVinci.",
+            tr("Al convertir quedan constantes (CFR): así lo reproducen bien WhatsApp, los celulares y editores como Premiere o DaVinci."),
             Tone::Help,
         ));
     }
@@ -909,7 +924,7 @@ impl Form {
     fn audio_rows(&self, rows: &mut Vec<Row>) {
         rows.push(Row::new(
             Field::AudioFormat,
-            "Formato de audio",
+            tr("Formato de audio"),
             self.choice_control(Field::AudioFormat),
         ));
         let lossless = !self.supports_bitrate();
@@ -924,9 +939,9 @@ impl Form {
         if lossless {
             rows.push(Row::note(
                 if self.audio_format == 0 {
-                    "El audio original mantiene su calidad."
+                    tr("El audio original mantiene su calidad.")
                 } else {
-                    "Los formatos sin pérdida no tienen un bitrate fijo."
+                    tr("Los formatos sin pérdida no tienen un bitrate fijo.")
                 },
                 Tone::Help,
             ));
@@ -1016,13 +1031,13 @@ impl Form {
     /// termina y si se convierte algo.
     fn result_row(&self) -> Row {
         let (text, converts) = self.result();
-        Row::info("Archivo final", Control::Result(text, converts))
+        Row::info(tr("Archivo final"), Control::Result(text, converts))
     }
 
     pub fn result(&self) -> (String, bool) {
         if self.is_playlist() {
             let target = match self.container_value() {
-                "" => "el formato que dé el sitio".to_string(),
+                "" => tr("el formato que dé el sitio").to_string(),
                 c => c.to_uppercase(),
             };
             let pass = container::converted_by_app(self.container_value());
@@ -1030,21 +1045,28 @@ impl Form {
             let converts =
                 pass || convert.is_some() || (self.audio_only() && self.audio_format != 0);
             let what = if self.audio_only() && self.audio_format != 0 {
-                format!(
-                    "cada video se convierte a {}",
-                    AUDIO_FORMATS[self.audio_format].0.to_uppercase()
+                tf!(
+                    "cada video se convierte a {0}",
+                    0 = AUDIO_FORMATS[self.audio_format].0.to_uppercase()
                 )
             } else if let Some(convert) = convert {
                 let then = if pass {
-                    format!(" y se pasa a {target}")
+                    tf!(" y se pasa a {target}", target = target)
                 } else {
                     String::new()
                 };
-                format!("cada video se convierte a {}{then}", convert.describe())
+                tf!(
+                    "cada video se convierte a {0}{then}",
+                    0 = convert.describe(),
+                    then = then
+                )
             } else if converts {
-                format!("cada video se pasa a {target} al terminar")
+                tf!("cada video se pasa a {target} al terminar", target = target)
             } else {
-                format!("cada video se guarda tal cual, en {target}")
+                tf!(
+                    "cada video se guarda tal cual, en {target}",
+                    target = target
+                )
             };
             return (what, converts);
         }
@@ -1064,14 +1086,18 @@ impl Form {
                     format!("{}{kbps}", aname(a))
                 })
                 .filter(|s| !s.trim().is_empty())
-                .unwrap_or_else(|| "El mejor audio".into());
+                .unwrap_or_else(|| tr("El mejor audio").into());
             return match AUDIO_FORMATS[self.audio_format].0 {
                 "" => {
                     let ext = audio
                         .map(|a| a.ext.to_uppercase())
-                        .unwrap_or_else(|| "su formato".into());
+                        .unwrap_or_else(|| tr("su formato").into());
                     (
-                        format!("{source} → {ext} · sin convertir, tal como se descarga"),
+                        tf!(
+                            "{source} → {ext} · sin convertir, tal como se descarga",
+                            source = source,
+                            ext = ext
+                        ),
                         false,
                     )
                 }
@@ -1082,9 +1108,11 @@ impl Form {
                         String::new()
                     };
                     (
-                        format!(
-                            "{source} → {}{bitrate} · se convierte el audio",
-                            format.to_uppercase()
+                        tf!(
+                            "{source} → {0}{bitrate} · se convierte el audio",
+                            source = source,
+                            0 = format.to_uppercase(),
+                            bitrate = bitrate
                         ),
                         true,
                     )
@@ -1115,7 +1143,7 @@ impl Form {
             });
         }
         let source = if source.is_empty() {
-            "Lo que dé el sitio".to_string()
+            tr("Lo que dé el sitio").to_string()
         } else {
             source.join(" + ")
         };
@@ -1127,7 +1155,7 @@ impl Form {
             .unwrap_or("");
         let mut steps = Vec::new();
         if let Some(gpu) = &gpu {
-            steps.push(format!("video a {}", gpu.describe()));
+            steps.push(tf!("video a {0}", 0 = gpu.describe()));
             video_codec = match gpu.codec {
                 Codec::H264 => "h264",
                 Codec::Hevc => "hevc",
@@ -1163,17 +1191,18 @@ impl Form {
             c => c.to_uppercase(),
         };
         if container::converted_by_app(target) {
-            for (kind, codec, what) in [
-                (Kind::Video, video_codec, "video"),
-                (Kind::Audio, audio_codec, "audio"),
-            ] {
+            for (kind, codec) in [(Kind::Video, video_codec), (Kind::Audio, audio_codec)] {
                 if codec.is_empty() {
                     continue;
                 }
                 if let Handling::Encode((_, label, _)) =
                     container::handling(target, kind, codec, false)
                 {
-                    steps.push(format!("{what} a {label}"));
+                    steps.push(if kind == Kind::Video {
+                        tf!("video a {0}", 0 = label)
+                    } else {
+                        tf!("audio a {0}", 0 = label)
+                    });
                 }
             }
         }
@@ -1181,14 +1210,15 @@ impl Form {
         let unknown = video.is_none() && audio.is_none();
         let detail = if steps.is_empty() {
             if unknown && container::converted_by_app(target) {
-                "al terminar se revisa y se convierte solo lo que el formato no acepte".to_string()
+                tr("al terminar se revisa y se convierte solo lo que el formato no acepte")
+                    .to_string()
             } else if container::converted_by_app(target) {
-                "solo cambia el contenedor, sin perder calidad".to_string()
+                tr("solo cambia el contenedor, sin perder calidad").to_string()
             } else {
-                "sin convertir, tal como se descarga".to_string()
+                tr("sin convertir, tal como se descarga").to_string()
             }
         } else {
-            format!("se convierte: {}", steps.join(", "))
+            tf!("se convierte: {0}", 0 = steps.join(", "))
         };
         (
             format!("{source} → {final_name} · {detail}"),
@@ -1208,8 +1238,8 @@ impl Form {
             return None;
         }
         let (codec, option) = match target {
-            "mov" => ("h264", "Preferir H.264"),
-            "webm" => ("vp9", "Preferir VP9"),
+            "mov" => ("h264", tr("Preferir H.264")),
+            "webm" => ("vp9", tr("Preferir VP9")),
             _ => return None,
         };
         let (video, _) = self.expected_streams();
@@ -1224,7 +1254,7 @@ impl Form {
             .iter()
             .any(|f| ffmpeg_codec(f.vcodec.as_deref().unwrap_or("")) == codec);
         (needs && offered).then(|| {
-            format!("Consejo: en Códec de video elige «{option}» y el video no se recodifica (puede bajar la resolución máxima).")
+            tf!("Consejo: en Códec de video elige «{option}» y el video no se recodifica (puede bajar la resolución máxima).", option = option)
         })
     }
 
@@ -1232,11 +1262,11 @@ impl Form {
 
     fn clip_disabled_reason(&self) -> Option<&'static str> {
         if self.is_playlist() {
-            Some("Recortar funciona con un video a la vez.")
+            Some(tr("Recortar funciona con un video a la vez."))
         } else if self.info.is_live {
-            Some("Un directo no se puede recortar antes de descargarlo.")
+            Some(tr("Un directo no se puede recortar antes de descargarlo."))
         } else if !self.ffmpeg_ready {
-            Some("Recortar necesita FFmpeg; se está instalando.")
+            Some(tr("Recortar necesita FFmpeg; se está instalando."))
         } else {
             None
         }
@@ -1247,14 +1277,14 @@ impl Form {
         rows.push(
             Row::new(
                 Field::Clip,
-                "Recorte",
-                Control::Toggle("Descargar solo una parte del video".into(), self.clip),
+                tr("Recorte"),
+                Control::Toggle(tr("Descargar solo una parte del video").into(), self.clip),
             )
             .disabled(reason.is_some()),
         );
         if !self.clip || reason.is_some() {
             rows.push(Row::note(
-                reason.unwrap_or("Guarda solo la parte que necesitas."),
+                reason.unwrap_or(tr("Guarda solo la parte que necesitas.")),
                 Tone::Help,
             ));
             return;
@@ -1262,7 +1292,7 @@ impl Form {
         rows.push(
             Row::new(
                 Field::ClipStart,
-                "Inicio",
+                tr("Inicio"),
                 Control::Text(self.clip_start.clone(), "0:00"),
             )
             .indent(),
@@ -1270,19 +1300,29 @@ impl Form {
         rows.push(
             Row::new(
                 Field::ClipEnd,
-                "Fin",
+                tr("Fin"),
                 Control::Text(self.clip_end.clone(), "0:30"),
             )
             .indent(),
         );
-        rows.push(Row::new(Field::ClipCut, "Corte", self.choice_control(Field::ClipCut)).indent());
+        rows.push(
+            Row::new(
+                Field::ClipCut,
+                tr("Corte"),
+                self.choice_control(Field::ClipCut),
+            )
+            .indent(),
+        );
         match self.clip_range() {
             Ok((start, end)) => {
                 let length = end - start;
                 let text = if length < 60.0 {
-                    format!("{} segundos elegidos", (length * 1000.0).round() / 1000.0)
+                    tf!(
+                        "{0} segundos elegidos",
+                        0 = (length * 1000.0).round() / 1000.0
+                    )
                 } else {
-                    format!("{} elegidos", format_timecode(length))
+                    tf!("{0} elegidos", 0 = format_timecode(length))
                 };
                 match self.info.duration_secs {
                     Some(total) => rows.push(Row::info(
@@ -1299,7 +1339,7 @@ impl Form {
     /// Ayuda de la ventana de edición de un texto.
     pub fn text_help(&self, field: Field) -> &'static str {
         if field == Field::Title && self.is_playlist() {
-            "Carpeta dentro de «Guardar en» para los videos de la lista. Al guardar se quitan los emojis."
+            tr("Carpeta dentro de «Guardar en» para los videos de la lista. Al guardar se quitan los emojis.")
         } else {
             text_help(field)
         }
@@ -1308,17 +1348,17 @@ impl Form {
     /// Inicio y fin del recorte en segundos, o el problema.
     fn clip_range(&self) -> Result<(f64, f64), String> {
         let start = parse_timecode(&self.clip_start)
-            .ok_or("Escribe el inicio en segundos, MM:SS o HH:MM:SS.")?;
+            .ok_or(tr("Escribe el inicio en segundos, MM:SS o HH:MM:SS."))?;
         let end = parse_timecode(&self.clip_end)
-            .ok_or("Escribe el fin en segundos, MM:SS o HH:MM:SS.")?;
+            .ok_or(tr("Escribe el fin en segundos, MM:SS o HH:MM:SS."))?;
         if end <= start {
-            return Err("El fin tiene que ser después del inicio.".into());
+            return Err(tr("El fin tiene que ser después del inicio.").into());
         }
         if let Some(total) = self.info.duration_secs {
             if end > total + 0.001 {
-                return Err(format!(
-                    "El fin tiene que estar dentro de {}.",
-                    format_timecode(total)
+                return Err(tf!(
+                    "El fin tiene que estar dentro de {0}.",
+                    0 = format_timecode(total)
                 ));
             }
         }
@@ -1336,7 +1376,7 @@ impl Form {
             rows.push(toggle(
                 Field::KeepVideo,
                 "Audio",
-                "Guardar también el archivo original",
+                tr("Guardar también el archivo original"),
                 self.keep_video,
             ));
         }
@@ -1344,14 +1384,14 @@ impl Form {
         if !self.audio_only() {
             rows.push(toggle(
                 Field::WriteSubs,
-                "Subtítulos",
-                "Descargar los subtítulos disponibles",
+                tr("Subtítulos"),
+                tr("Descargar los subtítulos disponibles"),
                 self.write_subs,
             ));
             rows.push(toggle(
                 Field::WriteAutoSubs,
                 "",
-                "Incluir los automáticos",
+                tr("Incluir los automáticos"),
                 self.write_auto_subs,
             ));
             if self.write_subs || self.write_auto_subs {
@@ -1364,19 +1404,22 @@ impl Form {
                     .map(|s| s.label())
                     .collect();
                 let summary = if chosen.is_empty() && offered > 0 {
-                    format!("Elige entre {offered} idiomas (sin elegir: inglés)")
+                    tf!(
+                        "Elige entre {offered} idiomas (sin elegir: inglés)",
+                        offered = offered
+                    )
                 } else if chosen.is_empty() {
-                    "Sin elegir: inglés".to_string()
+                    tr("Sin elegir: inglés").to_string()
                 } else {
                     chosen.join(", ")
                 };
                 rows.push(
-                    Row::new(Field::SubLanguages, "Idiomas", Control::Multi(summary)).indent(),
+                    Row::new(Field::SubLanguages, tr("Idiomas"), Control::Multi(summary)).indent(),
                 );
                 rows.push(
                     Row::new(
                         Field::SubFormat,
-                        "Guardar como",
+                        tr("Guardar como"),
                         self.choice_control(Field::SubFormat),
                     )
                     .indent(),
@@ -1385,7 +1428,7 @@ impl Form {
                     toggle(
                         Field::EmbedSubs,
                         "",
-                        "Incrustar en el archivo",
+                        tr("Incrustar en el archivo"),
                         self.embed_subs,
                     )
                     .indent(),
@@ -1395,22 +1438,22 @@ impl Form {
 
         rows.push(toggle(
             Field::EmbedChapters,
-            "Capítulos",
-            "Incrustar marcas de capítulos",
+            tr("Capítulos"),
+            tr("Incrustar marcas de capítulos"),
             self.embed_chapters,
         ));
         rows.push(toggle(
             Field::SplitChapters,
             "",
-            "Guardar también cada capítulo como archivo",
+            tr("Guardar también cada capítulo como archivo"),
             self.split_chapters,
         ));
         rows.push(Row::new(
             Field::RemoveChapters,
-            "Quitar capítulos",
+            tr("Quitar capítulos"),
             Control::Text(
                 self.remove_chapters.clone(),
-                "Capítulos cuyo título contenga…",
+                tr("Capítulos cuyo título contenga…"),
             ),
         ));
 
@@ -1423,24 +1466,24 @@ impl Form {
             let names: Vec<&str> = SPONSOR_CATEGORIES
                 .iter()
                 .filter(|(key, _, _)| self.sponsor_categories.contains(key))
-                .map(|(_, label, _)| *label)
+                .map(|(_, label, _)| tr(label))
                 .collect();
             let summary = if names.is_empty() {
-                "Ninguno elegido".to_string()
+                tr("Ninguno elegido").to_string()
             } else {
                 names.join(", ")
             };
             rows.push(
                 Row::new(
                     Field::SponsorCategories,
-                    "Segmentos",
+                    tr("Segmentos"),
                     Control::Multi(summary),
                 )
                 .indent(),
             );
             if names.is_empty() {
                 rows.push(Row::note(
-                    "Elige al menos un tipo de segmento.",
+                    tr("Elige al menos un tipo de segmento."),
                     Tone::Error,
                 ));
             }
@@ -1448,15 +1491,15 @@ impl Form {
 
         rows.push(toggle(
             Field::WriteThumbnail,
-            "Archivos extra",
-            "Miniatura (imagen)",
+            tr("Archivos extra"),
+            tr("Miniatura (imagen)"),
             self.write_thumbnail,
         ));
         if self.write_thumbnail {
             rows.push(
                 Row::new(
                     Field::ThumbnailFormat,
-                    "Formato de imagen",
+                    tr("Formato de imagen"),
                     self.choice_control(Field::ThumbnailFormat),
                 )
                 .indent(),
@@ -1465,66 +1508,66 @@ impl Form {
         rows.push(toggle(
             Field::WriteDescription,
             "",
-            "Descripción del video (texto)",
+            tr("Descripción del video (texto)"),
             self.write_description,
         ));
         rows.push(toggle(
             Field::WriteInfoJson,
             "",
-            "Todos los metadatos (JSON)",
+            tr("Todos los metadatos (JSON)"),
             self.write_info_json,
         ));
         rows.push(toggle(
             Field::WriteComments,
             "",
-            "Comentarios (dentro del JSON)",
+            tr("Comentarios (dentro del JSON)"),
             self.write_comments,
         ));
         rows.push(toggle(
             Field::WriteLink,
             "",
-            "Acceso directo a la página",
+            tr("Acceso directo a la página"),
             self.write_link,
         ));
 
         rows.push(Row::new(
             Field::FileName,
-            "Nombre de archivo",
+            tr("Nombre de archivo"),
             self.choice_control(Field::FileName),
         ));
         rows.push(toggle(
             Field::EmbedMetadata,
             "",
-            "Incrustar título y metadatos",
+            tr("Incrustar título y metadatos"),
             self.embed_metadata,
         ));
         rows.push(toggle(
             Field::EmbedThumbnail,
             "",
-            "Incrustar miniatura como portada",
+            tr("Incrustar miniatura como portada"),
             self.embed_thumbnail,
         ));
         rows.push(toggle(
             Field::RestrictNames,
             "",
-            "Nombres simples (sin espacios ni símbolos)",
+            tr("Nombres simples (sin espacios ni símbolos)"),
             self.restrict_names,
         ));
         rows.push(toggle(
             Field::WindowsNames,
             "",
-            "Nombres válidos en Windows",
+            tr("Nombres válidos en Windows"),
             self.windows_names,
         ));
         rows.push(Row::new(
             Field::TrimNames,
-            "Acortar nombres a",
+            tr("Acortar nombres a"),
             self.choice_control(Field::TrimNames),
         ));
         rows.push(toggle(
             Field::Overwrite,
             "",
-            "Reemplazar si el archivo ya existe",
+            tr("Reemplazar si el archivo ya existe"),
             self.overwrite,
         ));
 
@@ -1534,75 +1577,75 @@ impl Form {
                 rows.push(
                     Row::new(
                         Field::PlaylistItems,
-                        "Videos de la lista",
-                        Control::Text(self.playlist_items.clone(), "Todos, o 1:10 y 1,3,8"),
+                        tr("Videos de la lista"),
+                        Control::Text(self.playlist_items.clone(), tr("Todos, o 1:10 y 1,3,8")),
                     )
                     .disabled(reverse),
                 );
                 if reverse {
                     rows.push(Row::note(
-                        "En orden invertido se baja la lista entera.",
+                        tr("En orden invertido se baja la lista entera."),
                         Tone::Help,
                     ));
                 } else if !self.playlist_items.trim().is_empty() && !items_ok(&self.playlist_items)
                 {
                     rows.push(Row::note(
-                        "Usa números, rangos como 1:10 o saltos como 1:20:2, separados por comas.",
+                        tr("Usa números, rangos como 1:10 o saltos como 1:20:2, separados por comas."),
                         Tone::Error,
                     ));
                 }
             }
             rows.push(Row::new(
                 Field::PlaylistOrder,
-                "Orden",
+                tr("Orden"),
                 self.choice_control(Field::PlaylistOrder),
             ));
             rows.push(Row::new(
                 Field::DateAfter,
-                "Subidos desde",
-                Control::Text(self.date_after.clone(), "AAAA-MM-DD, cualquiera"),
+                tr("Subidos desde"),
+                Control::Text(self.date_after.clone(), tr("AAAA-MM-DD, cualquiera")),
             ));
             rows.push(Row::new(
                 Field::DateBefore,
-                "Subidos hasta",
-                Control::Text(self.date_before.clone(), "AAAA-MM-DD, cualquiera"),
+                tr("Subidos hasta"),
+                Control::Text(self.date_before.clone(), tr("AAAA-MM-DD, cualquiera")),
             ));
             rows.push(Row::new(
                 Field::MinSize,
-                "Archivo más chico",
-                Control::Text(self.min_size.clone(), "MB, cualquiera"),
+                tr("Archivo más chico"),
+                Control::Text(self.min_size.clone(), tr("MB, cualquiera")),
             ));
             rows.push(Row::new(
                 Field::MaxSize,
-                "Archivo más grande",
-                Control::Text(self.max_size.clone(), "MB, cualquiera"),
+                tr("Archivo más grande"),
+                Control::Text(self.max_size.clone(), tr("MB, cualquiera")),
             ));
             rows.push(Row::new(
                 Field::MinDuration,
-                "Saltar más cortos",
+                tr("Saltar más cortos"),
                 self.choice_control(Field::MinDuration),
             ));
             rows.push(toggle(
                 Field::SkipLive,
                 "",
-                "Saltar directos y estrenos",
+                tr("Saltar directos y estrenos"),
                 self.skip_live,
             ));
             rows.push(Row::new(
                 Field::MaxDownloads,
-                "Parar después de",
-                Control::Text(self.max_downloads.clone(), "Todos los videos"),
+                tr("Parar después de"),
+                Control::Text(self.max_downloads.clone(), tr("Todos los videos")),
             ));
             rows.push(Row::new(
                 Field::SleepInterval,
-                "Pausa entre videos",
+                tr("Pausa entre videos"),
                 self.choice_control(Field::SleepInterval),
             ));
         }
 
         rows.push(Row::new(
             Field::Connections,
-            "Conexiones",
+            tr("Conexiones"),
             self.choice_control(Field::Connections),
         ));
         rows.push(Row::new(
@@ -1610,13 +1653,13 @@ impl Form {
             "Referer",
             Control::Text(
                 self.referer.clone(),
-                "Página donde está el video, si hace falta",
+                tr("Página donde está el video, si hace falta"),
             ),
         ));
         rows.push(Row::new(
             Field::UserAgent,
             "User agent",
-            Control::Text(self.user_agent.clone(), "Automático"),
+            Control::Text(self.user_agent.clone(), tr("Automático")),
         ));
     }
 
@@ -1634,10 +1677,10 @@ impl Form {
             |items: &[(&str, &str)]| items.iter().map(|(_, s)| Opt::new(*s)).collect::<Vec<_>>();
         match field {
             Field::Scope => (
-                plain(&["Solo este video", "Toda la lista (elegir videos)"]),
+                plain(&[tr("Solo este video"), tr("Toda la lista (elegir videos)")]),
                 usize::from(self.info.whole_list),
             ),
-            Field::Mode => (plain(&["Video", "Solo audio"]), self.mode),
+            Field::Mode => (plain(&[tr("Video"), tr("Solo audio")]), self.mode),
             Field::Quality => {
                 let mut options = second(&QUALITIES);
                 // Sin formatos con video y audio juntos, "un solo archivo" no tiene qué bajar.
@@ -1646,22 +1689,22 @@ impl Form {
                     && self.best_single().is_none()
                 {
                     options[SINGLE] =
-                        Opt::new(format!("{} (este video no tiene)", QUALITIES[SINGLE].1))
+                        Opt::new(tf!("{0} (este video no tiene)", 0 = QUALITIES[SINGLE].1))
                             .disabled(true);
                 }
                 let reason = if self.is_playlist() {
-                    " (en una lista no)"
+                    tr(" (en una lista no)")
                 } else {
                     ""
                 };
                 options.push(
-                    Opt::new(format!("Elegir streams exactos…{reason}"))
+                    Opt::new(tf!("Elegir streams exactos…{reason}", reason = reason))
                         .disabled(self.info.formats.is_empty() || self.is_playlist()),
                 );
                 (options, self.quality)
             }
             Field::VideoStream => {
-                let mut options = vec![Opt::new("Ninguno, solo audio")];
+                let mut options = vec![Opt::new(tr("Ninguno, solo audio"))];
                 options.extend(
                     self.info
                         .video_streams()
@@ -1676,7 +1719,7 @@ impl Form {
                 (options, index)
             }
             Field::AudioStream => {
-                let mut options = vec![Opt::new("Ninguno, o el que trae el video")];
+                let mut options = vec![Opt::new(tr("Ninguno, o el que trae el video"))];
                 options.extend(
                     self.info
                         .audio_streams()
@@ -1696,10 +1739,12 @@ impl Form {
                 let options = CONTAINERS
                     .iter()
                     .map(|(value, label)| match converted {
-                        Some(codec) if !Self::holds_gpu(value, codec) => {
-                            Opt::new(format!("{label} (no acepta {} convertido)", codec.label()))
-                                .disabled(true)
-                        }
+                        Some(codec) if !Self::holds_gpu(value, codec) => Opt::new(tf!(
+                            "{label} (no acepta {0} convertido)",
+                            label = label,
+                            0 = codec.label()
+                        ))
+                        .disabled(true),
                         _ => Opt::new(*label),
                     })
                     .collect();
@@ -1713,29 +1758,29 @@ impl Form {
                     .enumerate()
                     .map(|(i, (_, s))| {
                         let opt = if picking && i > 0 {
-                            Opt::new(format!("{s} (ya elegiste el stream)")).disabled(true)
+                            Opt::new(tf!("{s} (ya elegiste el stream)", s = s)).disabled(true)
                         } else if picking {
-                            Opt::new("El del stream elegido")
+                            Opt::new(tr("El del stream elegido"))
                         } else {
                             Opt::new(*s)
                         };
-                        opt.group("Mantener como se descarga")
+                        opt.group(tr("Mantener como se descarga"))
                     })
                     .collect();
                 // Se ofrece si FFmpeg lo puede hacer con el procesador o con la GPU.
                 let container_now = CONTAINERS[self.container].0;
                 for codec in Codec::ALL {
                     let name = match codec {
-                        Codec::H264 => "Convertir a H.264, el más compatible",
-                        Codec::Hevc => "Convertir a H.265, archivos más pequeños",
-                        Codec::Av1 => "Convertir a AV1, los más pequeños",
+                        Codec::H264 => tr("Convertir a H.264, el más compatible"),
+                        Codec::Hevc => tr("Convertir a H.265, archivos más pequeños"),
+                        Codec::Av1 => tr("Convertir a AV1, los más pequeños"),
                     };
                     let why = if matches!(self.hw.status, hw::Status::Checking) {
-                        Some("revisando FFmpeg".into())
+                        Some(tr("revisando FFmpeg").into())
                     } else if !self.hw.cpu_has(codec) && !self.gpu_ready(codec) {
-                        Some("este FFmpeg no lo tiene".into())
+                        Some(tr("este FFmpeg no lo tiene").into())
                     } else if !Self::holds_gpu(container_now, codec) {
-                        Some(format!("{} no lo acepta", container_now.to_uppercase()))
+                        Some(tf!("{0} no lo acepta", 0 = container_now.to_uppercase()))
                     } else {
                         None
                     };
@@ -1745,7 +1790,7 @@ impl Form {
                     };
                     options.push(
                         Opt::new(label)
-                            .group("Convertir con FFmpeg")
+                            .group(tr("Convertir con FFmpeg"))
                             .disabled(why.is_some()),
                     );
                 }
@@ -1755,7 +1800,7 @@ impl Form {
                 (1..=51)
                     .map(|q| {
                         Opt::new(if q == 22 {
-                            "22 (equilibrada)".to_string()
+                            tr("22 (equilibrada)").to_string()
                         } else {
                             q.to_string()
                         })
@@ -1768,22 +1813,22 @@ impl Form {
             Field::ConvertEngine => {
                 let (codec, gpu) = self.conversion().unwrap_or((Codec::H264, false));
                 let cpu = if self.hw.cpu_has(codec) {
-                    Opt::new("Procesador (CPU)")
+                    Opt::new(tr("Procesador (CPU)"))
                 } else {
-                    Opt::new("Procesador (CPU) (este FFmpeg no lo tiene)").disabled(true)
+                    Opt::new(tr("Procesador (CPU) (este FFmpeg no lo tiene)")).disabled(true)
                 };
                 let why = match &self.hw.status {
-                    hw::Status::Checking => Some("revisando la GPU".to_string()),
+                    hw::Status::Checking => Some(tr("revisando la GPU").to_string()),
                     hw::Status::Unavailable(why) => Some(why.clone()),
                     hw::Status::Ready if self.hw.encoder_for(codec).is_none() => {
-                        Some(format!("esta GPU no tiene {}", codec.label()))
+                        Some(tf!("esta GPU no tiene {0}", 0 = codec.label()))
                     }
                     hw::Status::Ready => None,
                 };
                 let name = match self.hw.encoder_for(codec) {
                     Some(e) => format!("GPU ({})", e.provider.label()),
                     None if cfg!(target_os = "macos") => "GPU (Apple)".to_string(),
-                    None => "GPU (NVIDIA, AMD o Intel)".to_string(),
+                    None => tr("GPU (NVIDIA, AMD o Intel)").to_string(),
                 };
                 let gpu_opt = match why {
                     None => Opt::new(name),
@@ -1794,23 +1839,23 @@ impl Form {
             Field::AudioFormat => (second(&AUDIO_FORMATS), self.audio_format),
             Field::Bitrate => (second(&BITRATES), self.bitrate),
             Field::AudioTrack => {
-                let mut options = vec![Opt::new("Idioma original")];
+                let mut options = vec![Opt::new(tr("Idioma original"))];
                 options.extend(self.info.audio_tracks.iter().map(|t| Opt::new(t.label())));
                 (options, self.audio_track)
             }
             Field::ClipCut => (
                 plain(&[
-                    "Preciso, recodifica en los cortes",
-                    "Rápido, corta en el keyframe más cercano",
+                    tr("Preciso, recodifica en los cortes"),
+                    tr("Rápido, corta en el keyframe más cercano"),
                 ]),
                 usize::from(!self.clip_precise),
             ),
             Field::SubFormat => (second(&SUB_FORMATS), self.sub_format),
             Field::SponsorBlock => (
                 plain(&[
-                    "No",
-                    "Marcar segmentos como capítulos",
-                    "Quitar los segmentos del archivo",
+                    tr("No"),
+                    tr("Marcar segmentos como capítulos"),
+                    tr("Quitar los segmentos del archivo"),
                 ]),
                 self.sponsor,
             ),
@@ -1828,9 +1873,9 @@ impl Form {
             Field::Connections => (second(&CONNECTIONS), self.connections),
             Field::PlaylistOrder => (
                 plain(&[
-                    "Como está la lista",
-                    "Invertida, lo más antiguo primero en canales",
-                    "Aleatoria",
+                    tr("Como está la lista"),
+                    tr("Invertida, lo más antiguo primero en canales"),
+                    tr("Aleatoria"),
                 ]),
                 self.playlist_order,
             ),
@@ -2004,7 +2049,7 @@ impl Form {
                 .map(|(key, label, removable)| {
                     (
                         key.to_string(),
-                        label.to_string(),
+                        tr(label).to_string(),
                         self.sponsor_categories.contains(key),
                         self.sponsor == 2 && !removable,
                     )
@@ -2094,7 +2139,7 @@ impl Form {
                 KeyCode::Esc => return Action::None,
                 KeyCode::Char('y') if ctrl => {
                     crate::clipboard::copy(&text.value());
-                    self.notice = Some("Texto copiado".into());
+                    self.notice = Some(tr("Texto copiado").into());
                 }
                 KeyCode::Char('v') if ctrl => {
                     if let Some(pasted) = crate::clipboard::paste() {
@@ -2122,7 +2167,7 @@ impl Form {
             KeyCode::Char('y') if ctrl => {
                 if let Some(Control::Text(value, _)) = self.control(field) {
                     crate::clipboard::copy(&value);
-                    self.notice = Some("Texto copiado".into());
+                    self.notice = Some(tr("Texto copiado").into());
                 }
             }
             KeyCode::Char('d') if ctrl => return self.submit(true),
@@ -2409,20 +2454,20 @@ impl Form {
         if self.picking() && self.video_stream.is_none() && self.audio_stream.is_none() {
             return Some((
                 Field::VideoStream,
-                "Elige un stream de video o de audio.".into(),
+                tr("Elige un stream de video o de audio.").into(),
             ));
         }
         if let Some((codec, false)) = self.conversion() {
             if !self.hw.cpu_has(codec) {
                 return Some((
                     Field::ConvertEngine,
-                    format!("Este FFmpeg no puede convertir a {}.", codec.label()),
+                    tf!("Este FFmpeg no puede convertir a {0}.", 0 = codec.label()),
                 ));
             }
             if !Self::holds_gpu(self.container_value(), codec) {
                 return Some((
                     Field::Container,
-                    "Ese formato no acepta el video convertido.".into(),
+                    tr("Ese formato no acepta el video convertido.").into(),
                 ));
             }
         }
@@ -2430,13 +2475,13 @@ impl Form {
             if self.hw.encoder_for(codec).is_none() {
                 return Some((
                     Field::Codec,
-                    "La conversión por GPU no está disponible aquí.".into(),
+                    tr("La conversión por GPU no está disponible aquí.").into(),
                 ));
             }
             if !Self::holds_gpu(self.container_value(), codec) {
                 return Some((
                     Field::Container,
-                    "Ese formato no acepta el video convertido en la GPU.".into(),
+                    tr("Ese formato no acepta el video convertido en la GPU.").into(),
                 ));
             }
         }
@@ -2451,7 +2496,7 @@ impl Form {
         if self.sponsor > 0 && self.sponsor_categories.is_empty() {
             return Some((
                 Field::SponsorCategories,
-                "Elige al menos un tipo de segmento de SponsorBlock.".into(),
+                tr("Elige al menos un tipo de segmento de SponsorBlock.").into(),
             ));
         }
         if !self.referer.trim().is_empty()
@@ -2459,13 +2504,13 @@ impl Form {
         {
             return Some((
                 Field::Referer,
-                "El referer tiene que ser un enlace http o https.".into(),
+                tr("El referer tiene que ser un enlace http o https.").into(),
             ));
         }
         if self.uses_picker() && self.playlist_order != 1 && self.list.count() == 0 {
             return Some((
                 Field::PlaylistItems,
-                "Marca al menos un video de la lista.".into(),
+                tr("Marca al menos un video de la lista.").into(),
             ));
         }
         if self.is_playlist() {
@@ -2475,29 +2520,32 @@ impl Form {
             {
                 return Some((
                     Field::PlaylistItems,
-                    "Revisa los videos de la lista: por ejemplo 1:10 o 1,3,8.".into(),
+                    tr("Revisa los videos de la lista: por ejemplo 1:10 o 1,3,8.").into(),
                 ));
             }
             for (field, value, what) in [
-                (Field::DateAfter, &self.date_after, "la fecha desde"),
-                (Field::DateBefore, &self.date_before, "la fecha hasta"),
+                (Field::DateAfter, &self.date_after, tr("la fecha desde")),
+                (Field::DateBefore, &self.date_before, tr("la fecha hasta")),
             ] {
                 if !value.trim().is_empty() && date(value).is_none() {
-                    return Some((field, format!("Escribe {what} como AAAA-MM-DD.")));
+                    return Some((field, tf!("Escribe {what} como AAAA-MM-DD.", what = what)));
                 }
             }
             for (field, value, what) in [
-                (Field::MinSize, &self.min_size, "el tamaño mínimo"),
-                (Field::MaxSize, &self.max_size, "el tamaño máximo"),
+                (Field::MinSize, &self.min_size, tr("el tamaño mínimo")),
+                (Field::MaxSize, &self.max_size, tr("el tamaño máximo")),
                 (
                     Field::MaxDownloads,
                     &self.max_downloads,
-                    "cuántos videos bajar",
+                    tr("cuántos videos bajar"),
                 ),
             ] {
                 if !value.trim().is_empty() && value.trim().parse::<u32>().map_or(true, |n| n == 0)
                 {
-                    return Some((field, format!("Escribe {what} como un número entero.")));
+                    return Some((
+                        field,
+                        tf!("Escribe {what} como un número entero.", what = what),
+                    ));
                 }
             }
         }
@@ -2519,15 +2567,16 @@ impl Form {
                 || !self.max_downloads.trim().is_empty();
             if !limited && !self.confirm_playlist {
                 self.confirm_playlist = true;
-                self.notice = Some(format!(
-                    "Se descargarán los {count} videos de la lista. Presiona otra vez para seguir."
+                self.notice = Some(tf!(
+                    "Se descargarán los {count} videos de la lista. Presiona otra vez para seguir.",
+                    count = count
                 ));
                 return Action::None;
             }
         }
         let folder = folders::resolve(&self.folder);
         if let Err(error) = std::fs::create_dir_all(&folder) {
-            self.notice = Some(format!("No se puede usar esa carpeta: {error}"));
+            self.notice = Some(tf!("No se puede usar esa carpeta: {error}", error = error));
             self.focus = Field::Folder;
             return Action::None;
         }
@@ -2599,7 +2648,7 @@ impl Form {
         };
         // Un recorte lleva el tramo en el nombre, para no confundirse con el video completo.
         let clip = if self.clip {
-            " (recorte %(section_start)d-%(section_end)ds)"
+            tr(" (recorte %(section_start)d-%(section_end)ds)")
         } else {
             ""
         };
@@ -2645,14 +2694,18 @@ impl Form {
         let mut parts = Vec::new();
         if let Some(count) = self.info.playlist {
             if self.uses_picker() && self.playlist_order != 1 && !self.list.spec().is_empty() {
-                parts.push(format!("{} de {count} videos", self.list.count()));
+                parts.push(tf!(
+                    "{0} de {count} videos",
+                    0 = self.list.count(),
+                    count = count
+                ));
             } else {
-                parts.push(format!("lista de {count}"));
+                parts.push(tf!("lista de {count}", count = count));
             }
         }
         if self.audio_only() {
             parts.push(match AUDIO_FORMATS[self.audio_format].0 {
-                "" => "audio original".to_string(),
+                "" => tr("audio original").to_string(),
                 f => f.to_uppercase(),
             });
             return parts.join(" · ");
@@ -2661,15 +2714,15 @@ impl Form {
             if let Some(video) = self.expected_streams().0 {
                 parts.push(video.resolution());
             }
-            parts.push("streams exactos".into());
+            parts.push(tr("streams exactos").into());
         } else {
             parts.push(match QUALITIES[self.quality].0 {
                 "best" => self
                     .info
                     .max_height()
                     .map(|h| format!("{h}p"))
-                    .unwrap_or_else(|| "mejor".into()),
-                "single" => "archivo único".into(),
+                    .unwrap_or_else(|| tr("mejor").into()),
+                "single" => tr("archivo único").into(),
                 h => format!("≤{h}p"),
             });
         }
@@ -2692,7 +2745,7 @@ impl Form {
             parts.push(c.to_uppercase());
         }
         if self.clip {
-            parts.push("recorte".into());
+            parts.push(tr("recorte").into());
         }
         parts.join(" · ")
     }
@@ -2996,16 +3049,16 @@ pub fn complete_folder(value: &str) -> Option<String> {
 /// Ayuda que se muestra al editar un texto.
 fn text_help(field: Field) -> &'static str {
     match field {
-        Field::Title => "Es el nombre del archivo. Al guardar se quitan los emojis y los caracteres / \\ : * ? \" < > |.",
-        Field::Folder => "Basta el nombre (Videos, Imágenes, Música) o la ruta completa. Tab completa. Si no existe, se crea al descargar.",
-        Field::ClipStart | Field::ClipEnd => "En segundos (90), MM:SS (1:30) o HH:MM:SS (1:02:30).",
-        Field::RemoveChapters => "Se quitan los capítulos cuyo título contenga este texto.",
-        Field::PlaylistItems => "Números (3), rangos (1:10) o saltos (1:20:2), separados por comas.",
-        Field::DateAfter | Field::DateBefore => "Con el formato AAAA-MM-DD, por ejemplo 2025-03-01.",
-        Field::MinSize | Field::MaxSize => "En megabytes, por ejemplo 500.",
-        Field::MaxDownloads => "Cuántos videos bajar como máximo.",
-        Field::Referer => "La página donde está incrustado el video, si el sitio lo pide.",
-        Field::UserAgent => "Déjalo vacío para usar el de yt-dlp.",
+        Field::Title => tr("Es el nombre del archivo. Al guardar se quitan los emojis y los caracteres / \\ : * ? \" < > |."),
+        Field::Folder => tr("Basta el nombre (Videos, Imágenes, Música) o la ruta completa. Tab completa. Si no existe, se crea al descargar."),
+        Field::ClipStart | Field::ClipEnd => tr("En segundos (90), MM:SS (1:30) o HH:MM:SS (1:02:30)."),
+        Field::RemoveChapters => tr("Se quitan los capítulos cuyo título contenga este texto."),
+        Field::PlaylistItems => tr("Números (3), rangos (1:10) o saltos (1:20:2), separados por comas."),
+        Field::DateAfter | Field::DateBefore => tr("Con el formato AAAA-MM-DD, por ejemplo 2025-03-01."),
+        Field::MinSize | Field::MaxSize => tr("En megabytes, por ejemplo 500."),
+        Field::MaxDownloads => tr("Cuántos videos bajar como máximo."),
+        Field::Referer => tr("La página donde está incrustado el video, si el sitio lo pide."),
+        Field::UserAgent => tr("Déjalo vacío para usar el de yt-dlp."),
         _ => "",
     }
 }
@@ -3424,6 +3477,29 @@ mod tests {
                 true
             )
         );
+    }
+
+    /// Los nombres de las filas entran en su columna (19) en todos los idiomas.
+    #[test]
+    fn row_names_fit_in_every_language() {
+        use crate::i18n::{Lang, TEST_LANG};
+        for lang in Lang::ALL {
+            TEST_LANG.set(Some(lang));
+            for mut form in [gpu_form(), playlist_form(5)] {
+                form.hw.cpu = Codec::ALL.to_vec();
+                form.hw.status = hw::Status::Ready;
+                form.codec = CODECS.len();
+                form.advanced = true;
+                form.write_subs = true;
+                form.write_thumbnail = true;
+                form.sponsor = 1;
+                for row in form.rows() {
+                    let width = row.label.chars().count() + if row.indent { 2 } else { 0 };
+                    assert!(width <= 19, "{lang:?}: {}", row.label);
+                }
+            }
+        }
+        TEST_LANG.set(None);
     }
 
     #[test]

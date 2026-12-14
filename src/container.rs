@@ -5,6 +5,7 @@
 //! se recodifica si el formato no la acepta. MP4 y MKV aceptan todo, así que
 //! de esos se encarga yt-dlp.
 
+use crate::i18n::{tf, tr};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 
@@ -59,9 +60,9 @@ impl FrameRate {
             format!("{:.2}", self.fps)
         };
         if self.variable {
-            format!("variables (VFR), unos {fps} fps de promedio")
+            tf!("variables (VFR), unos {fps} fps de promedio", fps = fps)
         } else {
-            format!("{fps} fps constantes (CFR)")
+            tf!("{fps} fps constantes (CFR)", fps = fps)
         }
     }
 }
@@ -226,16 +227,16 @@ pub fn probe(ffprobe: &Path, file: &Path) -> Result<(Vec<Stream>, Option<f64>), 
     process::background(&mut command);
     let output = command
         .output()
-        .map_err(|e| format!("No se pudo abrir FFprobe: {e}"))?;
+        .map_err(|e| tf!("No se pudo abrir FFprobe: {e}", e = e))?;
     if !output.status.success() {
-        return Err("FFprobe no pudo leer el archivo descargado".into());
+        return Err(tr("FFprobe no pudo leer el archivo descargado").into());
     }
     parse_probe(&output.stdout)
 }
 
 pub fn parse_probe(json: &[u8]) -> Result<(Vec<Stream>, Option<f64>), String> {
-    let value: Value =
-        serde_json::from_slice(json).map_err(|_| "FFprobe respondió algo que no se entiende")?;
+    let value: Value = serde_json::from_slice(json)
+        .map_err(|_| tr("FFprobe respondió algo que no se entiende"))?;
     let streams = value
         .get("streams")
         .and_then(Value::as_array)

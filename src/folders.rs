@@ -17,8 +17,9 @@ pub enum Known {
     Desktop,
 }
 
-/// Nombres en minúsculas y sin tildes.
-const NAMES: [(&str, Known); 14] = [
+/// Nombres en minúsculas y sin tildes, en los idiomas de vget: son los que
+/// muestra el explorador de archivos, aunque en el disco se llamen de otra forma.
+const NAMES: [(&str, Known); 29] = [
     ("descargas", Known::Downloads),
     ("downloads", Known::Downloads),
     ("videos", Known::Videos),
@@ -33,6 +34,24 @@ const NAMES: [(&str, Known); 14] = [
     ("documents", Known::Documents),
     ("escritorio", Known::Desktop),
     ("desktop", Known::Desktop),
+    // Portugués
+    ("transferencias", Known::Downloads),
+    ("imagens", Known::Pictures),
+    ("musicas", Known::Music),
+    ("area de trabalho", Known::Desktop),
+    ("ambiente de trabalho", Known::Desktop),
+    // Francés
+    ("telechargements", Known::Downloads),
+    ("images", Known::Pictures),
+    ("photos", Known::Pictures),
+    ("musique", Known::Music),
+    ("bureau", Known::Desktop),
+    // Alemán
+    ("bilder", Known::Pictures),
+    ("filme", Known::Videos),
+    ("musik", Known::Music),
+    ("dokumente", Known::Documents),
+    ("schreibtisch", Known::Desktop),
 ];
 
 /// "Imágenes" → "imagenes"
@@ -42,11 +61,12 @@ fn fold(name: &str) -> String {
         // Tildes sueltas: macOS separa la letra de su tilde.
         .filter(|c| !('\u{300}'..='\u{36f}').contains(c))
         .map(|c| match c {
-            'á' => 'a',
-            'é' => 'e',
-            'í' => 'i',
-            'ó' => 'o',
-            'ú' => 'u',
+            'á' | 'à' | 'â' | 'ã' | 'ä' => 'a',
+            'é' | 'è' | 'ê' | 'ë' => 'e',
+            'í' | 'î' | 'ï' => 'i',
+            'ó' | 'ô' | 'õ' | 'ö' => 'o',
+            'ú' | 'ù' | 'û' | 'ü' => 'u',
+            'ç' => 'c',
             c => c,
         })
         .collect()

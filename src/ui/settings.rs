@@ -2,6 +2,7 @@
 //! Motor de descarga, GPU y Apariencia), ayuda de la fila enfocada debajo y
 //! un borrador que se guarda con Ctrl+S.
 
+use crate::i18n::tr;
 use ratatui::layout::Rect;
 use ratatui::style::{Color, Style, Stylize};
 use ratatui::text::{Line, Span};
@@ -95,17 +96,17 @@ fn draw_rows(frame: &mut Frame, area: Rect, app: &App, form: &SettingsForm, t: f
     form.scroll.set(scroll);
 
     let arrows = match (scroll > 0, scroll + view < lines.len()) {
-        (true, true) => " ↑↓ hay más ",
-        (true, false) => " ↑ hay más ",
-        (false, true) => " ↓ hay más ",
+        (true, true) => tr(" ↑↓ hay más "),
+        (true, false) => tr(" ↑ hay más "),
+        (false, true) => tr(" ↓ hay más "),
         _ => "",
     };
     let mut block = Block::bordered()
         .border_type(BorderType::Rounded)
         .border_style(Style::new().fg(BORDER))
-        .title(Line::from(" Ajustes ".fg(WHITE).bold()));
+        .title(Line::from(format!(" {} ", tr("Ajustes")).fg(WHITE).bold()));
     if form.dirty() {
-        block = block.title(Line::from(" ● sin guardar · Ctrl+S ".fg(WHITE)).right_aligned());
+        block = block.title(Line::from(tr(" ● sin guardar · Ctrl+S ").fg(WHITE)).right_aligned());
     }
     if !arrows.is_empty() {
         block = block.title_bottom(Line::from(arrows.fg(MUTED)).right_aligned());
@@ -255,17 +256,21 @@ fn draw_keys(frame: &mut Frame, area: Rect, form: &SettingsForm) {
         )
     } else if form.chooser.is_some() {
         key_line(
-            &[("↑↓", "mover"), ("Enter", "elegir"), ("Esc", "cerrar")],
+            &[
+                ("↑↓", tr("mover")),
+                ("Enter", tr("elegir")),
+                ("Esc", tr("cerrar")),
+            ],
             area.width,
         )
     } else if form.editing.is_some() {
         key_line(
             &[
-                ("Enter", "listo"),
-                ("Esc", "cancelar"),
-                ("←→ Inicio Fin", "mover"),
-                ("Ctrl+Y", "copiar"),
-                ("Ctrl+L", "limpiar"),
+                ("Enter", tr("listo")),
+                ("Esc", tr("cancelar")),
+                (tr("←→ Inicio Fin"), tr("mover")),
+                ("Ctrl+Y", tr("copiar")),
+                ("Ctrl+L", tr("limpiar")),
             ],
             area.width,
         )
@@ -275,15 +280,19 @@ fn draw_keys(frame: &mut Frame, area: Rect, form: &SettingsForm) {
             .into_iter()
             .find(|r| r.key == Some(form.focus))
             .map(|r| r.control);
-        let mut keys: Vec<(&str, &str)> = vec![("↑↓", "mover")];
+        let mut keys: Vec<(&str, &str)> = vec![("↑↓", tr("mover"))];
         match control {
-            Some(Control::Choice(..)) => keys.extend([("←→", "cambiar"), ("Espacio", "opciones")]),
-            Some(Control::Toggle(..)) => keys.push(("Espacio", "marcar")),
-            Some(Control::Text(..)) => keys.extend([("Enter", "editar"), ("Ctrl+Y", "copiar")]),
-            Some(Control::Button(_)) => keys.push(("Enter", "pulsar")),
+            Some(Control::Choice(..)) => {
+                keys.extend([("←→", tr("cambiar")), (tr("Espacio"), tr("opciones"))])
+            }
+            Some(Control::Toggle(..)) => keys.push((tr("Espacio"), tr("marcar"))),
+            Some(Control::Text(..)) => {
+                keys.extend([("Enter", tr("editar")), ("Ctrl+Y", tr("copiar"))])
+            }
+            Some(Control::Button(_)) => keys.push(("Enter", tr("pulsar"))),
             _ => {}
         }
-        keys.extend([("Ctrl+S", "guardar"), ("Esc", "volver")]);
+        keys.extend([("Ctrl+S", tr("guardar")), ("Esc", tr("volver"))]);
         key_line(&keys, area.width)
     };
     frame.render_widget(Paragraph::new(line).centered(), area);

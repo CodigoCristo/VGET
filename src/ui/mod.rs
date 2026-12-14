@@ -1,3 +1,4 @@
+use crate::i18n::{tf, tr};
 use ratatui::layout::{Position, Rect};
 use ratatui::style::{Style, Stylize};
 use ratatui::text::{Line, Span};
@@ -93,6 +94,7 @@ fn loading_layout(frame: &mut Frame, area: Rect, rows: &[&str], elapsed: f64, t:
     if logo_h > 1 {
         // Con el reloj de esta pantalla: el logo vuelve a armarse al entrar.
         draw_logo(frame, centered(area, area.width, y, logo_h), rows, elapsed);
+        draw_credit(frame, centered(area, area.width, y + logo_h, 1));
     } else if logo_h == 1 {
         draw_mini_logo(frame, centered(area, area.width, y, 1), t);
     }
@@ -152,6 +154,11 @@ fn draw_home(frame: &mut Frame, area: Rect, app: &App, rows: &[&str], t: f64) {
     };
     let show_hints = fits(1, w >= 24);
     let show_tagline = fits(1, w >= 28);
+    // El crédito va pegado al logo, sin línea en blanco entre los dos.
+    let show_credit = used < avail && avail >= 12 && w >= 28;
+    if show_credit {
+        used += 1;
+    }
     // Sin descargas se ven los consejos; con descargas, la lista, que toma
     // lo que sobra sin crecer más de lo que necesita.
     let room = avail.saturating_sub(used + gap);
@@ -175,7 +182,12 @@ fn draw_home(frame: &mut Frame, area: Rect, app: &App, rows: &[&str], t: f64) {
     } else {
         draw_mini_logo(frame, logo_area, t);
     }
-    y += logo_h + gap;
+    y += logo_h;
+    if show_credit {
+        draw_credit(frame, centered(area, w, y, 1));
+        y += 1;
+    }
+    y += gap;
 
     if show_tagline {
         draw_tagline(frame, centered(area, CONTENT_W, y, 1));
@@ -289,16 +301,29 @@ pub(crate) fn draw_mini_logo(frame: &mut Frame, area: Rect, t: f64) {
     frame.render_widget(Paragraph::new(Line::from(spans)).centered(), area);
 }
 
+/// "Creado por Código Cristo", pegado debajo del logo.
+pub(crate) fn draw_credit(frame: &mut Frame, area: Rect) {
+    const AUTHOR: &str = "Código Cristo";
+    let text = tr("Creado por Código Cristo");
+    let before = text.strip_suffix(AUTHOR).unwrap_or("");
+    let line = Line::from(vec![before.fg(MUTED), AUTHOR.fg(TEXT).bold()]);
+    frame.render_widget(Paragraph::new(line).centered(), area);
+}
+
 fn draw_tagline(frame: &mut Frame, area: Rect) {
-    let line = if area.width >= 58 {
+    let long = format!(
+        "✦  {}yt-dlp  ✦",
+        tr("Descarga videos de cualquier plataforma con ")
+    );
+    let line = if usize::from(area.width) >= long.chars().count() + 4 {
         Line::from(vec![
-            "✦  Descarga videos de cualquier plataforma con ".fg(TEXT),
+            format!("✦  {}", tr("Descarga videos de cualquier plataforma con ")).fg(TEXT),
             "yt-dlp".fg(WHITE).bold(),
             "  ✦".fg(TEXT),
         ])
     } else {
         Line::from(vec![
-            "Descarga videos con ".fg(TEXT),
+            tr("Descarga videos con ").fg(TEXT),
             "yt-dlp".fg(WHITE).bold(),
         ])
     };
@@ -330,9 +355,13 @@ fn draw_input(frame: &mut Frame, area: Rect, app: &App, focused: bool, t: f64) {
         let (shown, cursor) = app.input.view(usize::from(text.width.saturating_sub(1)));
         (shown, WHITE, Some(cursor))
     } else if text.width >= 36 {
-        ("Pega aquí el enlace de tu video".to_string(), MUTED, None)
+        (
+            tr("Pega aquí el enlace de tu video").to_string(),
+            MUTED,
+            None,
+        )
     } else {
-        ("Pega tu enlace".to_string(), MUTED, None)
+        (tr("Pega tu enlace").to_string(), MUTED, None)
     };
     let len = content.chars().count() as u16;
     let start = text.x + (text.width / 2).saturating_sub(len / 2);
@@ -379,46 +408,46 @@ fn draw_hints(frame: &mut Frame, area: Rect, app: &App, jobs: &[Job]) {
             let mut keys: Vec<(&str, &str)> = Vec::new();
             match app.focus {
                 Focus::Input => {
-                    keys.push(("Enter", "analizar"));
+                    keys.push(("Enter", tr("analizar")));
                     if !app.input.is_empty() {
-                        keys.push(("Ctrl+Y", "copiar"));
-                        keys.push(("Ctrl+L", "limpiar"));
+                        keys.push(("Ctrl+Y", tr("copiar")));
+                        keys.push(("Ctrl+L", tr("limpiar")));
                     }
                     if !jobs.is_empty() {
-                        keys.push(("Tab", "descargas"));
+                        keys.push(("Tab", tr("descargas")));
                     }
                     if app.input.is_empty() {
-                        keys.push(("S", "ajustes"));
+                        keys.push(("S", tr("ajustes")));
                     }
-                    keys.push(("Esc", "salir"));
+                    keys.push(("Esc", tr("salir")));
                 }
                 Focus::List => {
                     // Lo más usado primero: si no cabe todo, se quita lo del final.
                     let job = app.selected_index(jobs).map(|i| &jobs[i]);
-                    keys.push(("↑↓", "mover"));
+                    keys.push(("↑↓", tr("mover")));
                     if let Some(job) = job {
-                        keys.push(("Espacio", "detalles"));
+                        keys.push((tr("Espacio"), tr("detalles")));
                         if job.state == queue::State::Done {
-                            keys.push(("Enter", "abrir"));
+                            keys.push(("Enter", tr("abrir")));
                         }
                         if matches!(job.state, queue::State::Failed(_) | queue::State::Cancelled) {
-                            keys.push(("r", "reintentar"));
+                            keys.push(("r", tr("reintentar")));
                         }
                         keys.push((
                             "x",
                             if job.state.finished() {
-                                "quitar"
+                                tr("quitar")
                             } else {
-                                "cancelar"
+                                tr("cancelar")
                             },
                         ));
                     }
                     if jobs.iter().any(|j| j.state.finished()) {
-                        keys.push(("c", "limpiar terminadas"));
+                        keys.push(("c", tr("limpiar terminadas")));
                     }
-                    keys.push(("o", "carpeta"));
-                    keys.push(("Tab", "enlace"));
-                    keys.push(("s", "ajustes"));
+                    keys.push(("o", tr("carpeta")));
+                    keys.push(("Tab", tr("enlace")));
+                    keys.push(("s", tr("ajustes")));
                 }
             }
             key_line(&keys, area.width)
@@ -475,9 +504,9 @@ fn draw_searching(frame: &mut Frame, area: Rect, elapsed: f64, t: f64) {
     draw_loading(
         frame,
         area,
-        "Consultando con yt-dlp",
+        tr("Consultando con yt-dlp"),
         None,
-        "Esc para cancelar",
+        tr("Esc para cancelar"),
         elapsed,
         t,
     );
@@ -548,9 +577,9 @@ fn draw_updating(frame: &mut Frame, area: Rect, tools: &Tools, elapsed: f64, t: 
             match row.state {
                 State::Downloading { done, total } => {
                     let what = if row.local.is_some() {
-                        "Actualizando"
+                        tr("Actualizando")
                     } else {
-                        "Descargando"
+                        tr("Descargando")
                     };
                     let fraction = if total > 0 {
                         done as f64 / total as f64
@@ -560,17 +589,24 @@ fn draw_updating(frame: &mut Frame, area: Rect, tools: &Tools, elapsed: f64, t: 
                     let label = format!("{} / {}", megabytes(done), megabytes(total));
                     (format!("{what} {name} {version}"), Some((fraction, label)))
                 }
-                _ => (format!("Instalando {name} {version}"), None),
+                _ => (
+                    tf!(
+                        "Instalando {name} {version}",
+                        name = name,
+                        version = version
+                    ),
+                    None,
+                ),
             }
         }
-        None => ("Buscando actualizaciones".to_string(), None),
+        None => (tr("Buscando actualizaciones").to_string(), None),
     };
     draw_loading(
         frame,
         area,
         &title,
         progress,
-        "Esc para seguir en segundo plano",
+        tr("Esc para seguir en segundo plano"),
         elapsed,
         t,
     );
@@ -582,7 +618,7 @@ fn draw_failed(frame: &mut Frame, area: Rect, app: &App, elapsed: f64, t: f64) {
     let room = usize::from(inner.width.saturating_sub(4)).max(1);
     let error = app.error.as_deref().unwrap_or("");
     let max = usize::from(inner.height.saturating_sub(3)).clamp(1, 3);
-    let mut lines = vec![Line::from("No se pudo leer el enlace".fg(WHITE).bold())];
+    let mut lines = vec![Line::from(tr("No se pudo leer el enlace").fg(WHITE).bold())];
     // El mensaje aparece letra por letra.
     let mut left = (elapsed * 90.0) as usize;
     for text in wrap(error, room, max) {
@@ -594,7 +630,7 @@ fn draw_failed(frame: &mut Frame, area: Rect, app: &App, elapsed: f64, t: f64) {
     }
     if inner.height as usize >= lines.len() + 2 {
         lines.push(Line::default());
-        lines.push(Line::from("Enter para corregir el enlace".fg(MUTED)));
+        lines.push(Line::from(tr("Enter para corregir el enlace").fg(MUTED)));
     }
     draw_centered_lines(frame, inner, lines);
 }
@@ -642,11 +678,15 @@ fn draw_tips(frame: &mut Frame, area: Rect) {
     let block = Block::bordered()
         .border_type(BorderType::Rounded)
         .border_style(Style::new().fg(BORDER))
-        .title(Line::from(" Consejos ".fg(WHITE).bold()).centered());
+        .title(Line::from(format!(" {} ", tr("Consejos")).fg(WHITE).bold()).centered());
     let lines = vec![
-        Line::from("▸ Pega el enlace de tu video y presiona Enter."),
-        Line::from("▸ En las opciones, Espacio muestra todo lo que puedes elegir."),
-        Line::from("▸ Tus descargas aparecen aquí; Tab para moverte entre ellas."),
+        Line::from(tr("▸ Pega el enlace de tu video y presiona Enter.")),
+        Line::from(tr(
+            "▸ En las opciones, Espacio muestra todo lo que puedes elegir.",
+        )),
+        Line::from(tr(
+            "▸ Tus descargas aparecen aquí; Tab para moverte entre ellas.",
+        )),
     ];
     frame.render_widget(Paragraph::new(lines).centered().block(block), area);
 }
@@ -768,5 +808,32 @@ mod tests {
         assert!(small.contains("V G E T"), "logo chico");
         app.screen = Screen::Updating(Instant::now() - Duration::from_secs(3));
         assert!(render(&app, 100, 30).contains("Buscando actualizaciones"));
+    }
+
+    /// El crédito va bajo el logo y ninguna fila se corta, en cualquier idioma.
+    #[test]
+    fn every_language_fits() {
+        use crate::i18n::{Lang, TEST_LANG};
+        for (lang, credit, paste) in [
+            (Lang::Es, "Creado por Código Cristo", "Pega aquí"),
+            (Lang::En, "Created by Código Cristo", "Paste your"),
+            (Lang::Pt, "Criado por Código Cristo", "Cole aqui"),
+            (Lang::Fr, "Créé par Código Cristo", "Collez ici"),
+            (Lang::De, "Erstellt von Código Cristo", "Füge hier"),
+        ] {
+            TEST_LANG.set(Some(lang));
+            let mut app = App::for_tests();
+            let home = render(&app, 100, 34);
+            assert!(home.contains(credit) && home.contains(paste), "{home}");
+            app.settings = Some(crate::settings::SettingsForm::new(Default::default()));
+            app.screen = Screen::Settings;
+            let settings = render(&app, 112, 60);
+            // La columna de nombres: 25 caracteres después del borde y el margen.
+            for line in settings.lines().filter(|l| l.starts_with(" │  ")) {
+                let label: String = line.chars().skip(4).take(25).collect();
+                assert!(!label.trim_end().ends_with('…'), "{lang:?}: {line}");
+            }
+        }
+        TEST_LANG.set(None);
     }
 }
