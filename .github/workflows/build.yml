@@ -1,0 +1,138 @@
+# Prueba y compila VGET para Linux, Windows y macOS en máquinas de cada sistema.
+#
+# - En cada cambio a main, o a mano (Actions → Build → Run workflow): los
+#   ejecutables quedan en "Artifacts" de esa ejecución.
+# - Al subir una etiqueta como v0.2.0: además crea el release con todo.
+
+name: Build
+
+on:
+  workflow_dispatch:
+  pull_request:
+  push:
+    branches: [main]
+    tags: ["v*"]
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    name: Tests en ${{ matrix.os }}
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest, macos-latest]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - run: cargo test --locked
+
+  build:
+    name: ${{ matrix.name }}
+    needs: test
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: linux-x64
+            os: ubuntu-22.04
+            target: x86_64-unknown-linux-gnu
+          - name: linux-arm64
+            os: ubuntu-22.04-arm
+            target: aarch64-unknown-linux-gnu
+          - name: windows-x64
+            os: windows-latest
+            target: x86_64-pc-windows-msvc
+          - name: windows-arm64
+            os: windows-11-arm
+            target: aarch64-pc-windows-msvc
+          # Un solo archivo para Apple Silicon e Intel.
+          - name: macos-universal
+            os: macos-latest
+            target: aarch64-apple-darwin,x86_64-apple-darwin
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: ${{ matrix.target }}
+      - name: Compilar (Linux)
+        if: runner.os == 'Linux'
+        run: |
+          cargo build --release --locked --target ${{ matrix.target }}
+          mkdir dist
+          tar -C target/${{ matrix.target }}/release -czf dist/vget-${{ matrix.name }}.tar.gz vget
+      - name: Compilar (Windows)
+        if: runner.os == 'Windows'
+        shell: bash
+        env:
+          # Sin depender de las DLL de Visual C++, que no están en todos los Windows.
+          RUSTFLAGS: -C target-feature=+crt-static
+        run: |
+          cargo build --release --locked --target ${{ matrix.target }}
+          mkdir dist
+          cp target/${{ matrix.target }}/release/vget.exe dist/vget-${{ matrix.name }}.exe
+      - name: Compilar (macOS)
+        if: runner.os == 'macOS'
+        run: |
+          cargo build --release --locked --target aarch64-apple-darwin
+          cargo build --release --locked --target x86_64-apple-darwin
+          lipo -create -output vget \
+            target/aarch64-apple-darwin/release/vget \
+            target/x86_64-apple-darwin/release/vget
+          lipo -info vget
+          # Firma local: Apple Silicon no abre ejecutables sin ninguna firma.
+          codesign --force --sign - vget
+          mkdir dist
+          tar -czf dist/vget-${{ matrix.name }}.tar.gz vget
+      - uses: actions/upload-artifact@v4
+        with:
+          name: vget-${{ matrix.name }}
+          path: dist/*
+          if-no-files-found: error
+
+  release:
+    name: Publicar release
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+      - name: La etiqueta coincide con Cargo.toml
+        run: |
+          version=$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -1)
+          test "v$version" = "$GITHUB_REF_NAME" || {
+            echo "::error::La etiqueta es $GITHUB_REF_NAME pero Cargo.toml dice $version"
+            exit 1
+          }
+      - uses: actions/download-artifact@v4
+        with:
+          path: dist
+          merge-multiple: true
+      - name: Crear el release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          cd dist
+          sha256sum vget-* > SHA256SUMS.txt
+          cat SHA256SUMS.txt
+          cat > ../notas.md <<'NOTAS'
+          ## Descargas
+
+          | Sistema | Archivo |
+          |---|---|
+          | Windows 10 y 11 (Intel o AMD) | `vget-windows-x64.exe` |
+          | Windows en ARM | `vget-windows-arm64.exe` |
+          | macOS (Apple Silicon e Intel) | `vget-macos-universal.tar.gz` |
+          | Linux x64 | `vget-linux-x64.tar.gz` |
+          | Linux ARM64 | `vget-linux-arm64.tar.gz` |
+
+          Los ejecutables de Windows y macOS no están firmados. Cómo abrirlos la
+          primera vez: [Instalar](https://github.com/CodigoCristo/VGET#instalar).
+          NOTAS
+          gh release create "$GITHUB_REF_NAME" * --title "VGET $GITHUB_REF_NAME" \
+            --notes-file ../notas.md --generate-notes --verify-tag

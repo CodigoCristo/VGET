@@ -1,0 +1,656 @@
+//! Lo que yt-dlp cuenta de un video: datos para mostrar y para elegir.
+//! Se arma con la salida de `yt-dlp --dump-single-json`.
+
+use serde_json::Value;
+
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Info {
+    /// El enlace tal como lo pegó el usuario.
+    pub url: String,
+    pub title: String,
+    pub uploader: Option<String>,
+    /// Por ejemplo `youtube.com`.
+    pub site: Option<String>,
+    /// Por ejemplo `7:30` o `1:02:05`.
+    pub duration: Option<String>,
+    pub duration_secs: Option<f64>,
+    /// Avisos de yt-dlp al analizar (sin el "WARNING:").
+    pub warnings: Vec<String>,
+    pub is_live: bool,
+    pub has_chapters: bool,
+    /// Es una lista de reproducción o un canal, con cuántos videos.
+    pub playlist: Option<u64>,
+    /// Se pidió analizar la lista entera (enlace de un video dentro de una lista).
+    pub whole_list: bool,
+    /// Los videos de la lista que se leyeron (hasta `playlist::LIMIT`).
+    pub entries: Vec<crate::playlist::Entry>,
+    /// La lista tiene más videos de los que se leyeron.
+    pub playlist_partial: bool,
+    /// Falso solo si todos los formatos son de audio.
+    pub has_video: bool,
+    /// Resoluciones con video, de mayor a menor.
+    pub resolutions: Vec<Resolution>,
+    /// Idiomas de audio; la pista original va primero.
+    pub audio_tracks: Vec<AudioTrack>,
+    /// Subtítulos escritos por personas y transcripciones automáticas originales.
+    pub subtitles: Vec<Subtitle>,
+    /// Todos los formatos que ofrece el sitio: video primero, de mayor a menor.
+    pub formats: Vec<Format>,
+}
+
+impl Info {
+    pub fn max_height(&self) -> Option<u64> {
+        self.resolutions.first().map(|r| r.height)
+    }
+
+    /// El enlace apunta a un video que además está en una lista.
+    pub fn video_in_list(&self) -> bool {
+        video_in_list(&self.url)
+    }
+
+    /// Streams con video: mayor resolución y bitrate primero.
+    pub fn video_streams(&self) -> Vec<&Format> {
+        self.formats.iter().filter(|f| f.has_video()).collect()
+    }
+
+    /// Streams de solo audio: mayor bitrate primero.
+    pub fn audio_streams(&self) -> Vec<&Format> {
+        let mut audio: Vec<&Format> = self
+            .formats
+            .iter()
+            .filter(|f| !f.has_video() && f.has_audio())
+            .collect();
+        audio.sort_by(|a, b| {
+            b.bitrate
+                .unwrap_or(0.0)
+                .total_cmp(&a.bitrate.unwrap_or(0.0))
+        });
+        audio
+    }
+}
+
+/// Un formato tal como lo ofrece el sitio.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Format {
+    pub id: String,
+    pub ext: String,
+    pub height: Option<u64>,
+    pub fps: Option<u64>,
+    pub hdr: bool,
+    /// Sin códec: `None`. Con `none` el formato no trae esa parte.
+    pub vcodec: Option<String>,
+    pub acodec: Option<String>,
+    /// kbps
+    pub bitrate: Option<f64>,
+    /// Bytes, exacto o aproximado.
+    pub size: Option<u64>,
+    pub language: Option<String>,
+    pub note: Option<String>,
+}
+
+impl Format {
+    pub fn has_video(&self) -> bool {
+        self.vcodec.as_deref() != Some("none")
+    }
+
+    pub fn has_audio(&self) -> bool {
+        self.acodec.as_deref() != Some("none")
+    }
+
+    /// "1080p60", o "" si es solo audio.
+    pub fn resolution(&self) -> String {
+        match self.height {
+            Some(h) if self.has_video() => {
+                let fps = self
+                    .fps
+                    .filter(|f| *f > 30)
+                    .map(|f| f.to_string())
+                    .unwrap_or_default();
+                let hdr = if self.hdr { " HDR" } else { "" };
+                format!("{h}p{fps}{hdr}")
+            }
+            _ => String::new(),
+        }
+    }
+
+    /// Códec principal sin detalles: "avc1", "vp9", "opus".
+    pub fn codec(&self) -> String {
+        let codec = if self.has_video() {
+            &self.vcodec
+        } else {
+            &self.acodec
+        };
+        codec
+            .as_deref()
+            .unwrap_or("")
+            .split('.')
+            .next()
+            .unwrap_or("")
+            .to_string()
+    }
+
+    /// "1080p60, MP4, avc1, 4758 kbps, 4.4 MB, HDR, Español (ID 616)".
+    pub fn label(&self) -> String {
+        let mut parts = Vec::new();
+        if let (Some(height), true) = (self.height, self.has_video()) {
+            let fps = self
+                .fps
+                .filter(|f| *f > 30)
+                .map(|f| f.to_string())
+                .unwrap_or_default();
+            parts.push(format!("{height}p{fps}"));
+        }
+        parts.push(self.ext.to_uppercase());
+        let codec = self.codec();
+        if !codec.is_empty() {
+            parts.push(codec);
+        }
+        if let Some(kbps) = self.bitrate {
+            parts.push(format!("{kbps:.0} kbps"));
+        }
+        if let Some(bytes) = self.size {
+            parts.push(size_label(bytes));
+        }
+        if self.hdr {
+            parts.push("HDR".into());
+        }
+        if let Some(language) = &self.language {
+            parts.push(language_name(language));
+        }
+        format!("{} (ID {})", parts.join(", "), self.id)
+    }
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct Resolution {
+    pub height: u64,
+    pub fps: Option<u64>,
+    pub hdr: bool,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct AudioTrack {
+    pub language: String,
+    pub original: bool,
+}
+
+impl AudioTrack {
+    pub fn label(&self) -> String {
+        let name = language_name(&self.language);
+        if self.original {
+            format!("{name} (original)")
+        } else {
+            name
+        }
+    }
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct Subtitle {
+    /// Clave para `--sub-langs`, por ejemplo `es` o `en-orig`.
+    pub key: String,
+    pub automatic: bool,
+}
+
+impl Subtitle {
+    pub fn label(&self) -> String {
+        let name = language_name(&self.key);
+        match (self.automatic, self.key.ends_with("-orig")) {
+            (false, _) => name,
+            (true, true) => format!("{name} · automáticos, original"),
+            (true, false) => format!("{name} · traducción automática"),
+        }
+    }
+}
+
+/// "watch?v=…&list=…": un video que también está en una lista.
+pub fn video_in_list(url: &str) -> bool {
+    let has = |key: &str| url.contains(&format!("?{key}=")) || url.contains(&format!("&{key}="));
+    has("list") && (has("v") || url.contains("youtu.be/"))
+}
+
+pub fn parse(url: &str, json: &str) -> Result<Info, String> {
+    let value: Value = serde_json::from_str(json)
+        .map_err(|_| "yt-dlp respondió algo que no se entiende".to_string())?;
+    let title = text(&value, "title").ok_or("El video no tiene título")?;
+    let formats: Vec<&Value> = value
+        .get("formats")
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+        .filter(|f| text(f, "ext").as_deref() != Some("mhtml"))
+        .collect();
+
+    // Una resolución por altura, con los mejores fps y si hay HDR.
+    let mut resolutions: Vec<Resolution> = Vec::new();
+    for format in formats.iter().filter(|f| has_codec(f, "vcodec")) {
+        let Some(height) = format.get("height").and_then(Value::as_u64) else {
+            continue;
+        };
+        let fps = format
+            .get("fps")
+            .and_then(Value::as_f64)
+            .map(|f| f.round() as u64);
+        let hdr = text(format, "dynamic_range").is_some_and(|r| r != "SDR");
+        match resolutions.iter_mut().find(|r| r.height == height) {
+            Some(r) => {
+                r.fps = r.fps.max(fps);
+                r.hdr |= hdr;
+            }
+            None => resolutions.push(Resolution { height, fps, hdr }),
+        }
+    }
+    if resolutions.is_empty() {
+        if let Some(height) = value.get("height").and_then(Value::as_u64) {
+            resolutions.push(Resolution {
+                height,
+                fps: None,
+                hdr: false,
+            });
+        }
+    }
+    resolutions.sort_by(|a, b| b.height.cmp(&a.height));
+
+    // Idiomas de audio; YouTube marca la pista original en la nota del formato.
+    let mut audio_tracks: Vec<AudioTrack> = Vec::new();
+    for format in formats.iter().filter(|f| has_codec(f, "acodec")) {
+        let Some(language) = text(format, "language") else {
+            continue;
+        };
+        let original = text(format, "format_note").is_some_and(|n| n.contains("original"))
+            || format
+                .get("language_preference")
+                .and_then(Value::as_i64)
+                .is_some_and(|p| p >= 10);
+        match audio_tracks.iter_mut().find(|t| t.language == language) {
+            Some(track) => track.original |= original,
+            None => audio_tracks.push(AudioTrack { language, original }),
+        }
+    }
+    audio_tracks.sort_by_key(|t| !t.original);
+
+    let mut subtitles: Vec<Subtitle> = keys(&value, "subtitles")
+        .filter(|key| key != "live_chat")
+        .map(|key| Subtitle {
+            key,
+            automatic: false,
+        })
+        .collect();
+    // Automáticos: la transcripción original y sus traducciones automáticas.
+    subtitles.extend(
+        keys(&value, "automatic_captions")
+            .filter(|key| key != "live_chat")
+            .map(|key| Subtitle {
+                key,
+                automatic: true,
+            }),
+    );
+
+    let mut all: Vec<Format> = formats
+        .iter()
+        .map(|f| Format {
+            id: text(f, "format_id").unwrap_or_default(),
+            ext: text(f, "ext").unwrap_or_else(|| "?".into()),
+            height: f.get("height").and_then(Value::as_u64),
+            fps: f
+                .get("fps")
+                .and_then(Value::as_f64)
+                .map(|v| v.round() as u64),
+            hdr: text(f, "dynamic_range").is_some_and(|r| r != "SDR"),
+            vcodec: text(f, "vcodec"),
+            acodec: text(f, "acodec"),
+            bitrate: f.get("tbr").and_then(Value::as_f64),
+            size: f
+                .get("filesize")
+                .and_then(Value::as_u64)
+                .or_else(|| f.get("filesize_approx").and_then(Value::as_u64)),
+            language: text(f, "language"),
+            note: text(f, "format_note"),
+        })
+        .filter(|f| !f.id.is_empty())
+        .collect();
+    // Video primero (mayor resolución y bitrate), luego audio (mayor bitrate).
+    all.sort_by(|a, b| {
+        b.has_video()
+            .cmp(&a.has_video())
+            .then(b.height.cmp(&a.height))
+            .then(
+                b.bitrate
+                    .unwrap_or(0.0)
+                    .total_cmp(&a.bitrate.unwrap_or(0.0)),
+            )
+    });
+
+    // Por nombre del idioma; los automáticos al final.
+    subtitles.sort_by_key(|s| (s.automatic, !s.key.ends_with("-orig"), s.label()));
+
+    Ok(Info {
+        url: url.to_string(),
+        title,
+        uploader: text(&value, "uploader").or_else(|| text(&value, "channel")),
+        site: text(&value, "webpage_url_domain").or_else(|| text(&value, "extractor_key")),
+        duration_secs: value
+            .get("duration")
+            .and_then(Value::as_f64)
+            .filter(|s| *s > 0.0),
+        warnings: Vec::new(),
+        duration: value
+            .get("duration")
+            .and_then(Value::as_f64)
+            .filter(|s| *s > 0.0)
+            .map(format_duration),
+        playlist: value
+            .get("entries")
+            .and_then(Value::as_array)
+            .map(|entries| {
+                value
+                    .get("playlist_count")
+                    .and_then(Value::as_u64)
+                    .unwrap_or(entries.len() as u64)
+            }),
+        whole_list: false,
+        entries: crate::playlist::entries(&value),
+        playlist_partial: value.get("entries").and_then(Value::as_array).is_some_and(
+            |e| match value.get("playlist_count").and_then(Value::as_u64) {
+                Some(count) => (e.len() as u64) < count,
+                None => e.len() >= crate::playlist::LIMIT,
+            },
+        ),
+        is_live: value
+            .get("is_live")
+            .and_then(Value::as_bool)
+            .unwrap_or(false),
+        // Sin datos del códec (enlaces directos), se asume que hay video.
+        has_video: formats.is_empty()
+            || formats
+                .iter()
+                .any(|f| text(f, "vcodec").as_deref() != Some("none")),
+        has_chapters: value
+            .get("chapters")
+            .and_then(Value::as_array)
+            .is_some_and(|c| !c.is_empty()),
+        resolutions,
+        audio_tracks,
+        subtitles,
+        formats: all,
+    })
+}
+
+fn text(value: &Value, key: &str) -> Option<String> {
+    value
+        .get(key)
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .filter(|v| !v.is_empty())
+        .map(str::to_string)
+}
+
+fn keys<'a>(value: &'a Value, key: &str) -> impl Iterator<Item = String> + 'a {
+    value
+        .get(key)
+        .and_then(Value::as_object)
+        .into_iter()
+        .flat_map(|map| map.keys().cloned())
+}
+
+fn has_codec(format: &Value, key: &str) -> bool {
+    text(format, key).is_some_and(|c| c != "none")
+}
+
+/// Quita emojis y caracteres que no pueden ir en un nombre de archivo, y
+/// junta los espacios que queden repetidos.
+pub fn clean_title(title: &str) -> String {
+    let kept: String = title
+        .chars()
+        .filter(|c| !is_emoji(*c))
+        .map(|c| match c {
+            '/' | '\\' | ':' | '*' | '?' | '"' | '<' | '>' | '|' => ' ',
+            c if c.is_control() => ' ',
+            c => c,
+        })
+        .collect();
+    let joined = kept.split_whitespace().collect::<Vec<_>>().join(" ");
+    // Sin puntos ni espacios al final (Windows no los acepta).
+    let clean = joined.trim_end_matches(['.', ' ']).to_string();
+    // Windows reserva estos nombres (aunque lleven extensión): "CON.mp4" falla.
+    let base = clean
+        .split('.')
+        .next()
+        .unwrap_or("")
+        .trim()
+        .to_ascii_uppercase();
+    let reserved = matches!(base.as_str(), "CON" | "PRN" | "AUX" | "NUL")
+        || ((base.starts_with("COM") || base.starts_with("LPT"))
+            && base.len() == 4
+            && base[3..].chars().all(|c| c.is_ascii_digit() && c != '0'));
+    if reserved {
+        format!("{clean}_")
+    } else {
+        clean
+    }
+}
+
+pub fn is_emoji(c: char) -> bool {
+    matches!(c as u32,
+        0x1F000..=0x1FAFF   // emojis, banderas, símbolos y pictogramas
+        | 0x2600..=0x27BF   // símbolos varios y dingbats
+        | 0x2300..=0x23FF   // ⌚ ⏰ y similares
+        | 0x2B00..=0x2BFF   // ⭐ ⬆ y flechas decoradas
+        | 0xFE00..=0xFE0F   // variantes de presentación
+        | 0x200D            // unión de emojis
+        | 0x20E3            // tecla 1️⃣
+        | 0xE0020..=0xE007F // etiquetas de banderas
+        | 0x3030 | 0x303D | 0x3297 | 0x3299 | 0x00A9 | 0x00AE | 0x2122
+    )
+}
+
+/// 4400000 → "4.4 MB"
+pub fn size_label(bytes: u64) -> String {
+    let mb = bytes as f64 / 1_000_000.0;
+    if mb >= 1000.0 {
+        format!("{:.2} GB", mb / 1000.0)
+    } else {
+        format!("{mb:.1} MB")
+    }
+}
+
+/// "1:02.5" o "90" → segundos. Acepta segundos, MM:SS y HH:MM:SS (con decimales al final).
+pub fn parse_timecode(value: &str) -> Option<f64> {
+    let input = value.trim();
+    let parts: Vec<&str> = input.split(':').collect();
+    if input.is_empty() || parts.len() > 3 {
+        return None;
+    }
+    let last = parts.len() - 1;
+    let mut values = Vec::new();
+    for (i, part) in parts.iter().enumerate() {
+        let (whole, fraction) = part.split_once('.').unwrap_or((part, ""));
+        let ok = !whole.is_empty()
+            && whole.chars().all(|c| c.is_ascii_digit())
+            && ((fraction.is_empty() && !part.ends_with('.'))
+                || (i == last
+                    && (1..=3).contains(&fraction.len())
+                    && fraction.chars().all(|c| c.is_ascii_digit())));
+        if !ok {
+            return None;
+        }
+        values.push(part.parse::<f64>().ok()?);
+    }
+    let seconds = values[last];
+    let minutes = if parts.len() > 1 {
+        values[last - 1]
+    } else {
+        0.0
+    };
+    let hours = if parts.len() > 2 { values[0] } else { 0.0 };
+    if (parts.len() > 1 && seconds >= 60.0) || (parts.len() > 2 && minutes >= 60.0) {
+        return None;
+    }
+    Some(hours * 3600.0 + minutes * 60.0 + seconds)
+}
+
+/// 62.5 → "1:02.5", 3725 → "1:02:05"
+pub fn format_timecode(seconds: f64) -> String {
+    let ms = (seconds.max(0.0) * 1000.0).round() as u64;
+    let (h, m, s, rest) = (
+        ms / 3_600_000,
+        ms % 3_600_000 / 60_000,
+        ms % 60_000 / 1000,
+        ms % 1000,
+    );
+    let fraction = if rest > 0 {
+        format!(".{rest:03}").trim_end_matches('0').to_string()
+    } else {
+        String::new()
+    };
+    if h > 0 {
+        format!("{h}:{m:02}:{s:02}{fraction}")
+    } else {
+        format!("{m}:{s:02}{fraction}")
+    }
+}
+
+/// 450 → "7:30", 3725 → "1:02:05"
+pub fn format_duration(seconds: f64) -> String {
+    let total = seconds.round() as u64;
+    let (h, m, s) = (total / 3600, total / 60 % 60, total % 60);
+    if h > 0 {
+        format!("{h}:{m:02}:{s:02}")
+    } else {
+        format!("{m}:{s:02}")
+    }
+}
+
+/// "es" → "Español", "en-US" → "Inglés (en-US)". Si no se conoce, el código.
+pub fn language_name(code: &str) -> String {
+    let clean = code.trim_end_matches("-orig");
+    let base = clean
+        .split(['-', '_'])
+        .next()
+        .unwrap_or(clean)
+        .to_ascii_lowercase();
+    let name = match base.as_str() {
+        "es" => "Español",
+        "en" => "Inglés",
+        "pt" => "Portugués",
+        "fr" => "Francés",
+        "de" => "Alemán",
+        "it" => "Italiano",
+        "ja" => "Japonés",
+        "ko" => "Coreano",
+        "zh" => "Chino",
+        "ru" => "Ruso",
+        "ar" => "Árabe",
+        "hi" => "Hindi",
+        "tr" => "Turco",
+        "pl" => "Polaco",
+        "nl" => "Neerlandés",
+        "sv" => "Sueco",
+        "uk" => "Ucraniano",
+        "id" => "Indonesio",
+        "vi" => "Vietnamita",
+        "th" => "Tailandés",
+        "he" | "iw" => "Hebreo",
+        "el" => "Griego",
+        "cs" => "Checo",
+        "ro" => "Rumano",
+        "hu" => "Húngaro",
+        "ca" => "Catalán",
+        "eu" => "Euskera",
+        "gl" => "Gallego",
+        "qu" => "Quechua",
+        _ => return clean.to_string(),
+    };
+    if clean.len() > base.len() {
+        format!("{name} ({clean})")
+    } else {
+        name.to_string()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn reads_everything_needed_to_choose() {
+        let json = r#"{"title":"Enjoy The Silence","uploader":"Depeche Mode",
+            "webpage_url_domain":"youtube.com","duration":450,
+            "chapters":[{"title":"a"}],
+            "formats":[
+              {"ext":"m4a","vcodec":"none","acodec":"mp4a","language":"en","format_note":"English original (default), medium"},
+              {"format_id":"140-1","ext":"m4a","vcodec":"none","acodec":"mp4a.40.2","tbr":129.5,"language":"es","format_note":"Spanish, medium"},
+              {"ext":"mp4","vcodec":"avc1","acodec":"none","height":720,"fps":30},
+              {"format_id":"303","ext":"webm","vcodec":"vp9","acodec":"none","height":1080,"fps":60,"dynamic_range":"HDR10"},
+              {"ext":"mp4","vcodec":"avc1","acodec":"none","height":1080,"fps":30}],
+            "subtitles":{"es":[{"ext":"vtt"}],"live_chat":[]},
+            "automatic_captions":{"en-orig":[{"ext":"vtt"}],"fr":[{"ext":"vtt"}]}}"#;
+        let info = parse("u", json).unwrap();
+        assert_eq!(info.duration.as_deref(), Some("7:30"));
+        assert_eq!(
+            (
+                info.resolutions[0].height,
+                info.resolutions[0].fps,
+                info.resolutions[0].hdr
+            ),
+            (1080, Some(60), true)
+        );
+        assert_eq!(info.resolutions[1].height, 720);
+        assert_eq!(info.audio_tracks[0].label(), "Inglés (original)");
+        assert_eq!(info.audio_tracks.len(), 2);
+        assert_eq!(
+            info.subtitles
+                .iter()
+                .map(|s| s.key.as_str())
+                .collect::<Vec<_>>(),
+            ["es", "en-orig", "fr"]
+        );
+        assert!(info.has_chapters);
+        assert_eq!(format_duration(3725.0), "1:02:05");
+        assert_eq!(info.formats[0].label(), "1080p60, WEBM, vp9, HDR (ID 303)");
+        assert_eq!(
+            info.audio_streams()[0].label(),
+            "M4A, mp4a, 130 kbps, Español (ID 140-1)"
+        );
+    }
+
+    #[test]
+    fn reads_playlists() {
+        let json = r#"{"title":"Mix","uploader":"Canal","entries":[{"title":"a"},{"title":"b"}],"playlist_count":24}"#;
+        let info = parse("https://youtube.com/playlist?list=PL1", json).unwrap();
+        assert_eq!(info.playlist, Some(24));
+        assert!(!info.video_in_list());
+        assert!(video_in_list(
+            "https://www.youtube.com/watch?v=abc&list=PL1"
+        ));
+        assert!(video_in_list("https://youtu.be/abc?list=PL1"));
+        assert!(!video_in_list("https://youtu.be/abc?si=x"));
+    }
+
+    #[test]
+    fn reads_timecodes() {
+        assert_eq!(parse_timecode("90"), Some(90.0));
+        assert_eq!(parse_timecode("1:02.5"), Some(62.5));
+        assert_eq!(parse_timecode("1:00:05"), Some(3605.0));
+        assert_eq!(parse_timecode("1:60"), None);
+        assert_eq!(parse_timecode("abc"), None);
+        assert_eq!(format_timecode(62.5), "1:02.5");
+        assert_eq!(format_timecode(3725.0), "1:02:05");
+    }
+
+    #[test]
+    fn removes_emojis_and_unsafe_characters() {
+        assert_eq!(
+            clean_title("🔥 Lofi Girl 🎧 | Beats ✨ to Relax/Study"),
+            "Lofi Girl Beats to Relax Study"
+        );
+        assert_eq!(clean_title("Mañana: ¿qué? 😀👍🏽"), "Mañana ¿qué");
+        assert_eq!(clean_title("Hola 🇵🇪 Perú..."), "Hola Perú");
+        // Nombres que Windows reserva.
+        assert_eq!(clean_title("CON"), "CON_");
+        assert_eq!(clean_title("nul.txt"), "nul.txt_");
+        assert_eq!(clean_title("com1"), "com1_");
+        assert_eq!(clean_title("Con mi gente"), "Con mi gente");
+        assert_eq!(clean_title("COM10"), "COM10");
+    }
+}
