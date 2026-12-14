@@ -27,7 +27,15 @@ jobs:
     steps:
       - uses: actions/checkout@v7
       - uses: dtolnay/rust-toolchain@stable
-      - run: cargo test --locked
+      - name: Tests
+        shell: bash
+        run: |
+          cargo test --locked 2>&1 | tee tests.txt || {
+            # Lo que falló, a la vista en el resumen de la ejecución.
+            grep -E -A4 "^error|panicked at" tests.txt | head -40 |
+              sed 's/^/::error::/'
+            exit 1
+          }
 
   build:
     name: ${{ matrix.name }}

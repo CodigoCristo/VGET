@@ -1287,7 +1287,8 @@ mod tests {
 
     fn form() -> SettingsForm {
         SettingsForm::new(Settings {
-            folder: "/tmp".into(),
+            // "/tmp" no es una ruta completa en Windows.
+            folder: std::env::temp_dir().display().to_string(),
             ..Settings::default()
         })
     }
