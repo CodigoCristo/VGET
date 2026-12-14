@@ -219,7 +219,9 @@ mod tests {
                 if path.is_dir() {
                     visit(&path, missing);
                 } else if !path.ends_with("i18n.rs") {
-                    let source = std::fs::read_to_string(&path).unwrap();
+                    let source = std::fs::read_to_string(&path)
+                        .unwrap()
+                        .replace("\r\n", "\n");
                     let code = source.split("#[cfg(test)]\nmod tests").next().unwrap();
                     for start in ["tr(", "tf!("] {
                         for part in code.split(start).skip(1) {

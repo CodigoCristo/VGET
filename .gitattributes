@@ -1,0 +1,4 @@
+# Los mismos saltos de línea en todos los sistemas (git en Windows los cambia).
+* text=auto eol=lf
+*.png binary
+*.ico binary
