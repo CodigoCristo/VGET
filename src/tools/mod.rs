@@ -21,6 +21,7 @@ use std::process::{Command, Stdio};
 use std::sync::{Arc, Mutex};
 use std::thread;
 
+pub use install::agent_through;
 pub use sources::Platform;
 
 /// Un componente se descarga junto: FFmpeg trae ffmpeg y ffprobe.

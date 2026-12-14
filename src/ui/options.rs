@@ -105,14 +105,16 @@ fn draw_info(frame: &mut Frame, area: Rect, form: &Form, elapsed: f64) {
     if let Some(count) = info.playlist {
         facts.push(tf!("lista de {count} videos", count = count));
     }
-    if info.is_live {
+    if !info.photos.is_empty() {
+        facts.push(crate::photos::count_text(&info.photos));
+    } else if info.is_live {
         facts.push(tr("en vivo").into());
     } else if let Some(duration) = &info.duration {
         facts.push(duration.clone());
     }
     match info.max_height() {
         Some(height) => facts.push(tf!("{height}p máx", height = height)),
-        None if !info.has_video => facts.push(tr("solo audio").into()),
+        None if !info.has_video && info.photos.is_empty() => facts.push(tr("solo audio").into()),
         None => {}
     }
 

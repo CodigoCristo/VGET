@@ -13,7 +13,7 @@ use std::time::Instant;
 use serde_json::Value;
 
 use crate::form::{Convert, Engine, Request};
-use crate::{container, process, tools};
+use crate::{container, photos, process, tools};
 use std::time::SystemTime;
 
 /// Cuántas descargas corren al mismo tiempo.
@@ -227,7 +227,11 @@ fn update(shared: &Shared, id: u64, change: impl FnOnce(&mut Job)) {
 
 fn run(shared: &Shared, id: u64, request: &Request, cancel: &AtomicBool) {
     // Descargar, después la GPU (si se pidió) y al final el formato (MOV, WebM o AVI).
-    let mut result = download(shared, id, request, cancel);
+    let mut result = if request.photos.is_empty() {
+        download(shared, id, request, cancel)
+    } else {
+        download_photos(shared, id, request, cancel)
+    };
     if let (Ok(()), Some(convert_to)) = (&result, &request.convert) {
         if !cancel.load(Ordering::Relaxed) {
             result = convert(shared, id, request, convert_to, cancel);
@@ -239,7 +243,7 @@ fn run(shared: &Shared, id: u64, request: &Request, cancel: &AtomicBool) {
         }
     }
     // Revisa si el video final tiene fotogramas constantes o variables.
-    if result.is_ok() && !cancel.load(Ordering::Relaxed) {
+    if result.is_ok() && request.photos.is_empty() && !cancel.load(Ordering::Relaxed) {
         if let (Some(ffprobe), Some(file)) =
             (tools::executable("ffprobe"), current_file(shared, id))
         {
@@ -275,6 +279,87 @@ fn run(shared: &Shared, id: u64, request: &Request, cancel: &AtomicBool) {
             }
         };
     });
+}
+
+/// Baja las fotos de una publicación, numeradas en su carpeta, y después su
+/// música con yt-dlp si se pidió.
+fn download_photos(
+    shared: &Shared,
+    id: u64,
+    request: &Request,
+    cancel: &AtomicBool,
+) -> Result<(), String> {
+    let folder = photos::fresh_folder(&request.folder);
+    std::fs::create_dir_all(&folder).map_err(|e| tf!("No se pudo crear la carpeta: {e}", e = e))?;
+    let agent = tools::agent_through(&crate::settings::get().proxy);
+    let total = request.photos.len();
+    let digits = total.to_string().len().max(2);
+    let mut files = Vec::new();
+    let mut failed = None;
+    for (n, photo) in request.photos.iter().enumerate() {
+        let name = format!("{:0digits$}", n + 1);
+        update(shared, id, |job| {
+            job.state = State::Downloading;
+            job.item = Some((n as u32 + 1, total as u32));
+            job.percent = Some(0.0);
+        });
+        let saved = photos::download(
+            &agent,
+            photo,
+            &folder,
+            &name,
+            cancel,
+            &mut |done, size, speed| {
+                update(shared, id, |job| {
+                    job.speed = Some(speed);
+                    if size > 0 {
+                        job.percent = Some((done as f64 / size as f64 * 100.0).min(100.0));
+                    }
+                });
+            },
+        );
+        match saved {
+            Ok(path) => files.push(path),
+            Err(error) => {
+                failed = Some(tf!(
+                    "No se pudo bajar la foto {0}: {error}",
+                    0 = n + 1,
+                    error = error
+                ));
+                break;
+            }
+        }
+    }
+    if failed.is_some() || cancel.load(Ordering::Relaxed) {
+        // A medias no sirve, y al reintentar se baja todo de nuevo.
+        for file in &files {
+            let _ = std::fs::remove_file(file);
+        }
+        let _ = std::fs::remove_dir(&folder);
+        return failed.map_or(Ok(()), Err);
+    }
+    let first = files.first().cloned();
+    update(shared, id, |job| {
+        push_log(
+            job,
+            tf!("[vget] Fotos guardadas en {0}", 0 = folder.display()),
+        );
+        job.files = files;
+        job.file = first.clone();
+        job.item = None;
+        job.speed = None;
+    });
+    if !request.media {
+        return Ok(());
+    }
+    let music = Request {
+        folder,
+        ..request.clone()
+    };
+    let result = download(shared, id, &music, cancel);
+    // "Abrir archivo" abre la primera foto.
+    update(shared, id, |job| job.file = first);
+    result.map_err(|e| tf!("Las fotos se guardaron, pero la música falló: {e}", e = e))
 }
 
 fn download(
@@ -376,7 +461,7 @@ fn download(
     if status.success() {
         Ok(())
     } else {
-        Err(crate::probe::clean_error(&errors))
+        Err(crate::probe::explain(crate::probe::clean_error(&errors)))
     }
 }
 
@@ -1006,6 +1091,8 @@ mod tests {
                 container: None,
                 duration: None,
                 list_total: Some(73),
+                photos: Vec::new(),
+                media: true,
             },
             state: State::Queued,
             percent: None,

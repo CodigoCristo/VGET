@@ -25,6 +25,8 @@ hecha con Rust y [Ratatui](https://ratatui.rs).
 - **Listas y canales.** Un selector con búsqueda, orden y duración para marcar
   solo los videos que quieres.
 - **Solo audio** en MP3, M4A, Opus, FLAC o WAV.
+- **Fotos de TikTok e Instagram:** todas las de la publicación, en el mayor tamaño
+  que da el sitio. En TikTok, también con su música.
 - **Conversión a H.264, H.265 o AV1** con el procesador o con la GPU.
 - **Fotogramas constantes** al convertir, de 23.976 a 120 fps, para editar en
   Premiere o DaVinci y compartir por WhatsApp.

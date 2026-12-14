@@ -13,6 +13,8 @@ use crate::tools::{State, Tools};
 const LOGO: &str = include_str!("../../assets/logo.txt");
 pub(crate) const CONTENT_W: u16 = 76;
 const INPUT_W: u16 = 60;
+/// Alto de los consejos: cuatro líneas y el borde.
+const TIPS_H: u16 = 6;
 
 mod downloads;
 pub use downloads::details_text;
@@ -162,10 +164,10 @@ fn draw_home(frame: &mut Frame, area: Rect, app: &App, rows: &[&str], t: f64) {
     // Sin descargas se ven los consejos; con descargas, la lista, que toma
     // lo que sobra sin crecer más de lo que necesita.
     let room = avail.saturating_sub(used + gap);
-    let show_tips = jobs.is_empty() && room >= 5 && w >= 70;
+    let show_tips = jobs.is_empty() && room >= TIPS_H && w >= 70;
     let wanted = (jobs.len() as u16 + 4).max(6);
     let list_h = if show_tips {
-        5
+        TIPS_H
     } else if !jobs.is_empty() && room >= 4 && w >= 30 {
         room.min(wanted)
     } else {
@@ -232,6 +234,7 @@ fn draw_home(frame: &mut Frame, area: Rect, app: &App, rows: &[&str], t: f64) {
         let wave_y = area.bottom() - wave_h;
         draw_wave(frame, centered(area, wave_w, wave_y, wave_h), t * speed);
     }
+    draw_version(frame, area);
 }
 
 /// Rectángulo centrado horizontalmente y recortado para no salirse de la pantalla.
@@ -301,12 +304,13 @@ pub(crate) fn draw_mini_logo(frame: &mut Frame, area: Rect, t: f64) {
     frame.render_widget(Paragraph::new(Line::from(spans)).centered(), area);
 }
 
-/// "Creado por Código Cristo", pegado debajo del logo.
+/// "Hecho por Código Cristo", pegado debajo del logo. Una terminal tiene un solo
+/// tamaño de letra: se ve más chico por ir fino y tenue.
 pub(crate) fn draw_credit(frame: &mut Frame, area: Rect) {
     const AUTHOR: &str = "Código Cristo";
-    let text = tr("Creado por Código Cristo");
+    let text = tr("Hecho por Código Cristo");
     let before = text.strip_suffix(AUTHOR).unwrap_or("");
-    let line = Line::from(vec![before.fg(MUTED), AUTHOR.fg(TEXT).bold()]);
+    let line = Line::from(vec![before.fg(gray(90)), AUTHOR.fg(MUTED)]);
     frame.render_widget(Paragraph::new(line).centered(), area);
 }
 
@@ -630,7 +634,7 @@ fn draw_failed(frame: &mut Frame, area: Rect, app: &App, elapsed: f64, t: f64) {
     }
     if inner.height as usize >= lines.len() + 2 {
         lines.push(Line::default());
-        lines.push(Line::from(tr("Enter para corregir el enlace").fg(MUTED)));
+        lines.push(Line::from(tr("Enter para corregir").fg(MUTED)));
     }
     draw_centered_lines(frame, inner, lines);
 }
@@ -674,19 +678,33 @@ pub(crate) fn wrap(text: &str, width: usize, max_lines: usize) -> Vec<String> {
     lines
 }
 
+/// "v0.2.0" en la esquina de abajo a la izquierda, si la onda no llega ahí.
+fn draw_version(frame: &mut Frame, area: Rect) {
+    const VERSION: &str = concat!("v", env!("CARGO_PKG_VERSION"));
+    let width = VERSION.len() as u16;
+    if area.height >= 12 && area.width >= INPUT_W + 2 * (width + 2) {
+        let corner = Rect::new(area.x + 1, area.bottom() - 1, width, 1);
+        frame.render_widget(Paragraph::new(VERSION.fg(gray(90))), corner);
+    }
+}
+
 fn draw_tips(frame: &mut Frame, area: Rect) {
     let block = Block::bordered()
         .border_type(BorderType::Rounded)
         .border_style(Style::new().fg(BORDER))
         .title(Line::from(format!(" {} ", tr("Consejos")).fg(WHITE).bold()).centered());
     let lines = vec![
-        Line::from(tr("▸ Pega el enlace de tu video y presiona Enter.")),
+        Line::from(tr("▸ Funciona con YouTube, TikTok, Instagram, Facebook,")),
+        Line::from(tr("X, Twitch, Vimeo y muchas más plataformas.")),
         Line::from(tr(
             "▸ En las opciones, Espacio muestra todo lo que puedes elegir.",
         )),
-        Line::from(tr(
-            "▸ Tus descargas aparecen aquí; Tab para moverte entre ellas.",
-        )),
+        // Las terminales de macOS no usan Ctrl para el zoom.
+        Line::from(if cfg!(target_os = "macos") {
+            tr("▸ Haz zoom con Cmd + y Cmd -.")
+        } else {
+            tr("▸ Haz zoom con Ctrl + rueda del mouse, o con Ctrl + y Ctrl -.")
+        }),
     ];
     frame.render_widget(Paragraph::new(lines).centered().block(block), area);
 }
@@ -815,11 +833,11 @@ mod tests {
     fn every_language_fits() {
         use crate::i18n::{Lang, TEST_LANG};
         for (lang, credit, paste) in [
-            (Lang::Es, "Creado por Código Cristo", "Pega aquí"),
-            (Lang::En, "Created by Código Cristo", "Paste your"),
-            (Lang::Pt, "Criado por Código Cristo", "Cole aqui"),
-            (Lang::Fr, "Créé par Código Cristo", "Collez ici"),
-            (Lang::De, "Erstellt von Código Cristo", "Füge hier"),
+            (Lang::Es, "Hecho por Código Cristo", "Pega aquí"),
+            (Lang::En, "Made by Código Cristo", "Paste your"),
+            (Lang::Pt, "Feito por Código Cristo", "Cole aqui"),
+            (Lang::Fr, "Fait par Código Cristo", "Collez ici"),
+            (Lang::De, "Gemacht von Código Cristo", "Füge hier"),
         ] {
             TEST_LANG.set(Some(lang));
             let mut app = App::for_tests();
@@ -835,5 +853,21 @@ mod tests {
             }
         }
         TEST_LANG.set(None);
+    }
+
+    #[test]
+    fn ctrl_wheel_is_left_to_the_terminal() {
+        use ratatui::crossterm::event::{KeyModifiers, MouseEvent, MouseEventKind};
+        let mut app = App::for_tests();
+        let wheel = |modifiers| MouseEvent {
+            kind: MouseEventKind::ScrollDown,
+            column: 1,
+            row: 1,
+            modifiers,
+        };
+        app.on_mouse(wheel(KeyModifiers::NONE));
+        assert!(app.wants_mouse());
+        app.on_mouse(wheel(KeyModifiers::CONTROL));
+        assert!(!app.wants_mouse(), "suelto para el zoom");
     }
 }

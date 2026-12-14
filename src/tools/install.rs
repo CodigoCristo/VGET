@@ -25,7 +25,16 @@ pub enum Progress {
 }
 
 pub fn agent() -> ureq::Agent {
+    agent_through("")
+}
+
+/// Con el proxy de Ajustes; vacío o inválido, el del sistema si hay.
+pub fn agent_through(proxy: &str) -> ureq::Agent {
+    let proxy = ureq::Proxy::new(proxy.trim())
+        .ok()
+        .or_else(ureq::Proxy::try_from_env);
     ureq::Agent::config_builder()
+        .proxy(proxy)
         .user_agent(concat!("vget/", env!("CARGO_PKG_VERSION")))
         // Certificados del sistema: funciona también detrás de proxies de empresa.
         .tls_config(

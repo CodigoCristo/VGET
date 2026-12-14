@@ -70,6 +70,15 @@ Revisar y actualizar sin abrir la interfaz:
      termina y si algo se convierte con FFmpeg (⟳) o queda tal como se
      descarga (✓).
    - Solo audio: formato (MP3, M4A, Opus, FLAC, WAV u original) y bitrate.
+   - **Fotos de TikTok e Instagram**: se guardan como `01.jpg`, `02.jpg`… en su
+     propia carpeta. En TikTok se elige fotos, fotos y música, o solo música. En
+     Instagram, si la publicación mezcla fotos y videos, se bajan todos en orden
+     (los videos a 720p por lo general). yt-dlp no soporta fotos: vget las lee de
+     la página, así que puede dejar de funcionar si el sitio la cambia.
+   - Si un sitio pide iniciar sesión, vget lo dice: Enter abre la lista de
+     navegadores y, al elegir el tuyo, lo guarda y reintenta el enlace. Queda
+     activo para todos los sitios; se quita en Ajustes → Red → Cookies del
+     navegador.
    - Pista de audio, grabar un directo desde el inicio y **Recorte**
      (inicio, fin y corte preciso o rápido).
    - Carpeta y, en **Opciones avanzadas**: subtítulos, capítulos,
@@ -174,6 +183,10 @@ para moverse; clic fuera de una lista la cierra. Se apaga en Ajustes, Apariencia
 
 Ctrl+C sale desde cualquier pantalla.
 
+Zoom: Ctrl + rueda, o Ctrl + y Ctrl - (Cmd en macOS). Lo hace la terminal. Si le
+pasa Ctrl + rueda a vget, como Windows Terminal, vget suelta el mouse un segundo
+y medio: el primer giro no hace nada y los siguientes ya hacen zoom.
+
 ## Para verlo como en el diseño
 
 - Se adapta al tamaño: completa desde unas 80 x 30, minimalista en terminales pequeñas.
@@ -197,6 +210,7 @@ Ctrl+C sale desde cualquier pantalla.
 - `src/theme.rs`: escala de grises
 - `src/probe.rs`: analiza el enlace con el yt-dlp local
 - `src/media.rs`: datos del video (resoluciones, pistas de audio, subtítulos)
+- `src/photos.rs`: publicaciones de fotos de TikTok e Instagram
 - `src/playlist.rs`: videos de una lista, lo marcado y `--playlist-items`
 - `src/form.rs`: opciones de descarga y argumentos para yt-dlp
 - `src/hw.rs`: detección de GPU (NVENC, AMF, VAAPI y VideoToolbox) con FFmpeg

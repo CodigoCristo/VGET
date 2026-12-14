@@ -3,12 +3,15 @@
 
 use crate::i18n::{tf, tr};
 use std::io::Read;
+use std::path::PathBuf;
 use std::process::{Child, Command, Stdio};
 use std::sync::mpsc::{self, Receiver};
 use std::sync::{Arc, Mutex};
 use std::thread;
+use std::time::{SystemTime, UNIX_EPOCH};
 
 use crate::media::{self, Info};
+use crate::photos;
 use crate::tools;
 
 pub type Answer = Result<Info, String>;
@@ -53,6 +56,122 @@ impl Drop for Probe {
 }
 
 fn run(url: &str, whole_list: bool, slot: &Mutex<Option<Child>>) -> Answer {
+    // Las fotos de TikTok se piden con el enlace de video; un enlace corto
+    // recién se sabe que es de fotos por el error de yt-dlp.
+    if let Some(video) = photos::video_url(url) {
+        return query(&video, whole_list, slot);
+    }
+    match query(url, whole_list, slot) {
+        Err(error) => match photos::video_url_in(&error) {
+            Some(video) => query(&video, whole_list, slot),
+            None => Err(error),
+        },
+        answer => answer,
+    }
+}
+
+/// Un error que se arregla eligiendo otras cookies en Ajustes.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Session {
+    /// El sitio pide iniciar sesión y no hay ninguna elegida.
+    Needed,
+    /// Hay una elegida, pero el sitio no la acepta para esto.
+    Rejected,
+    /// No se pudieron leer las cookies del navegador elegido.
+    Unreadable,
+}
+
+impl Session {
+    pub fn of(error: &str) -> Option<Self> {
+        Self::with(error, crate::settings::get().has_session())
+    }
+
+    fn with(error: &str, has_session: bool) -> Option<Self> {
+        const UNREADABLE: [&str; 4] = [
+            "cookies database",
+            "cookie database",
+            "dpapi",
+            "failed to decrypt",
+        ];
+        const LOGIN: [&str; 16] = [
+            "login required",
+            "log in",
+            "logged-in",
+            "logged in",
+            "sign in",
+            "requires authentication",
+            "--cookies",
+            "registered users",
+            "private video",
+            "account is private",
+            "this post is private",
+            "age-restricted",
+            "confirm your age",
+            "available to everyone",
+            "certain audiences",
+            "empty media response",
+        ];
+        let lower = error.to_lowercase();
+        let has = |clues: &[&str]| clues.iter().any(|clue| lower.contains(clue));
+        if has(&UNREADABLE) {
+            Some(Self::Unreadable)
+        } else if !has(&LOGIN) {
+            None
+        } else if has_session {
+            Some(Self::Rejected)
+        } else {
+            Some(Self::Needed)
+        }
+    }
+
+    pub fn text(self) -> &'static str {
+        match self {
+            Self::Needed => tr("Este contenido pide iniciar sesión. Elige el navegador en Ajustes > Red > Cookies del navegador."),
+            Self::Rejected => tr("Tu sesión no puede ver este contenido o ya venció. Comprueba en tu navegador que se abra."),
+            Self::Unreadable => tr("No se pudieron leer las cookies de ese navegador. Elige otro o ninguno."),
+        }
+    }
+}
+
+/// El mismo aviso para una descarga que falló, con el mensaje original.
+pub fn explain(error: String) -> String {
+    match Session::of(&error) {
+        Some(session) => format!("{} ({error})", session.text()),
+        None => error,
+    }
+}
+
+/// Carpeta temporal para la página que pide yt-dlp; se borra al soltarla.
+struct Pages(PathBuf);
+
+impl Pages {
+    fn new() -> Option<Self> {
+        let stamp = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .ok()?
+            .as_nanos();
+        let dir = std::env::temp_dir().join(format!("vget-pagina-{}-{stamp}", std::process::id()));
+        std::fs::create_dir(&dir).ok()?;
+        Some(Self(dir))
+    }
+
+    fn post(&self, url: &str) -> Option<photos::Post> {
+        std::fs::read_dir(&self.0)
+            .into_iter()
+            .flatten()
+            .flatten()
+            .filter_map(|entry| std::fs::read(entry.path()).ok())
+            .find_map(|page| photos::from_page(url, &String::from_utf8_lossy(&page)))
+    }
+}
+
+impl Drop for Pages {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.0);
+    }
+}
+
+fn query(url: &str, whole_list: bool, slot: &Mutex<Option<Child>>) -> Answer {
     let yt_dlp = tools::executable("yt-dlp").ok_or(tr("yt-dlp no está instalado"))?;
     let mut command = Command::new(yt_dlp);
     command.args([
@@ -71,6 +190,14 @@ fn run(url: &str, whole_list: bool, slot: &Mutex<Option<Child>>) -> Answer {
         command
             .args(["--yes-playlist", "--flat-playlist", "--playlist-items"])
             .arg(format!(":{}", crate::playlist::LIMIT));
+    }
+    let pages = photos::may_have_photos(url).then(Pages::new).flatten();
+    if let Some(pages) = &pages {
+        // Guarda la página en la carpeta donde corre. Sin música no hay
+        // formatos, pero las fotos igual sirven.
+        command
+            .args(["--write-pages", "--ignore-no-formats-error"])
+            .current_dir(&pages.0);
     }
     // YouTube necesita un motor de JavaScript: el deno de vget.
     if let Some(deno) = tools::executable("deno") {
@@ -116,14 +243,29 @@ fn run(url: &str, whole_list: bool, slot: &Mutex<Option<Child>>) -> Answer {
         .and_then(|mut child| child.wait().ok());
 
     match status {
-        Some(status) if status.success() => media::parse(url, &out).map(|mut info| {
+        Some(status) if status.success() => media::parse(url, &out).and_then(|mut info| {
+            if let Some(pages) = &pages {
+                if let Some(post) = pages.post(url) {
+                    // Para yt-dlp puede ser una lista de videos sin formatos.
+                    info.photos = post.items;
+                    info.title = post.title.unwrap_or(info.title);
+                    info.has_video = false;
+                    info.playlist = None;
+                    info.playlist_partial = false;
+                    info.entries.clear();
+                    return Ok(info);
+                }
+                if info.formats.is_empty() && info.playlist.is_none() {
+                    return Err(clean_error(&errors.replace("WARNING:", "ERROR:")));
+                }
+            }
             info.warnings = errors
                 .lines()
                 .filter_map(|line| line.trim().strip_prefix("WARNING:"))
                 .map(|line| line.trim().to_string())
                 .take(3)
                 .collect();
-            info
+            Ok(info)
         }),
         _ => Err(clean_error(&errors)),
     }
@@ -146,6 +288,19 @@ pub fn clean_error(stderr: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn knows_when_a_session_is_needed() {
+        let private = "[Instagram] Dgz: This content isn't available to everyone: It can't be seen by certain audiences.";
+        assert_eq!(Session::with(private, false), Some(Session::Needed));
+        assert_eq!(Session::with(private, true), Some(Session::Rejected));
+        let locked = "could not find chrome cookies database in \"/home/a\"";
+        assert_eq!(Session::with(locked, true), Some(Session::Unreadable));
+        assert_eq!(
+            Session::with("[youtube] abc: Video unavailable", true),
+            None
+        );
+    }
 
     #[test]
     fn keeps_only_the_useful_part_of_the_error() {

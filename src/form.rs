@@ -16,6 +16,7 @@ use crate::container::{self, codec_name, ffmpeg_codec, Handling, Kind};
 use crate::folders;
 use crate::hw::{self, Codec, Provider};
 use crate::media::{clean_title, format_timecode, parse_timecode, Format, Info};
+use crate::photos::{self, Photo};
 use crate::playlist::{Outcome, Picker, Selection};
 use crate::text::TextInput;
 
@@ -23,6 +24,7 @@ use crate::text::TextInput;
 pub enum Field {
     Title,
     Scope,
+    Photos,
     Mode,
     Quality,
     VideoStream,
@@ -385,6 +387,10 @@ pub struct Request {
     pub container: Option<&'static str>,
     /// En una lista: cuántos videos se van a bajar, si se sabe (para "3/70").
     pub list_total: Option<u32>,
+    /// Fotos de TikTok que baja vget, en `folder`.
+    pub photos: Vec<Photo>,
+    /// Bajar con yt-dlp; falso si solo se piden las fotos.
+    pub media: bool,
 }
 
 pub enum Action {
@@ -416,6 +422,8 @@ pub struct Form {
     /// Fila enfocada.
     pub focus: Field,
     pub title: String,
+    /// En una publicación de fotos: 0 fotos, 1 fotos y música, 2 solo música.
+    photo_mode: usize,
     mode: usize,
     quality: usize,
     video_stream: Option<String>,
@@ -501,7 +509,17 @@ impl Form {
             title: clean_title(&info.title),
             hw,
             ffmpeg_ready,
-            focus: Field::Mode,
+            focus: if info.photos.is_empty() {
+                Field::Mode
+            } else {
+                // Sin música, esa fila no está: se enfoca la primera.
+                if info.formats.is_empty() {
+                    Field::Title
+                } else {
+                    Field::Photos
+                }
+            },
+            photo_mode: 0,
             mode: usize::from(!info.has_video || defaults.audio),
             quality: defaults.quality_index(),
             video_stream: None,
@@ -601,6 +619,16 @@ impl Form {
         !self.audio_only() && self.quality == PICK_STREAMS
     }
 
+    /// Se bajan las fotos de la publicación.
+    fn wants_photos(&self) -> bool {
+        !self.info.photos.is_empty() && self.photo_mode < 2
+    }
+
+    /// Solo fotos: yt-dlp no tiene nada que hacer.
+    fn only_photos(&self) -> bool {
+        self.wants_photos() && self.photo_mode == 0
+    }
+
     /// Se puede convertir: hay video (en una lista se convierte cada uno).
     fn can_convert(&self) -> bool {
         !self.audio_only()
@@ -665,7 +693,13 @@ impl Form {
 
     /// Todas las filas del formulario, en orden.
     pub fn rows(&self) -> Vec<Row> {
-        let mut rows = vec![if self.is_playlist() {
+        let mut rows = vec![if self.wants_photos() {
+            Row::new(
+                Field::Title,
+                tr("Carpeta"),
+                Control::Text(self.title.clone(), tr("Carpeta para las fotos")),
+            )
+        } else if self.is_playlist() {
             Row::new(
                 Field::Title,
                 tr("Carpeta"),
@@ -717,6 +751,14 @@ impl Form {
                 ));
             }
         }
+        // Sin música no hay qué elegir.
+        if !self.info.photos.is_empty() && !self.info.formats.is_empty() {
+            rows.push(Row::new(
+                Field::Photos,
+                tr("Descargar"),
+                self.choice_control(Field::Photos),
+            ));
+        }
         if self.info.has_video {
             rows.push(Row::new(
                 Field::Mode,
@@ -724,12 +766,14 @@ impl Form {
                 self.choice_control(Field::Mode),
             ));
         }
-        if self.audio_only() {
+        if self.only_photos() {
+            // Las fotos se guardan tal cual: no hay nada que elegir.
+        } else if self.audio_only() {
             self.audio_rows(&mut rows);
         } else {
             self.video_rows(&mut rows);
         }
-        if self.info.audio_tracks.len() > 1 {
+        if self.info.audio_tracks.len() > 1 && !self.only_photos() {
             rows.push(Row::new(
                 Field::AudioTrack,
                 tr("Pista de audio"),
@@ -750,7 +794,9 @@ impl Form {
                 ),
             ));
         }
-        self.clip_rows(&mut rows);
+        if !self.only_photos() {
+            self.clip_rows(&mut rows);
+        }
 
         rows.push(Row::new(
             Field::Folder,
@@ -765,20 +811,22 @@ impl Form {
             ));
         }
 
-        rows.push(Row::new(
-            Field::Advanced,
-            tr("Avanzado"),
-            Control::Button(
-                if self.advanced {
-                    tr("Ocultar opciones avanzadas")
-                } else {
-                    tr("Mostrar opciones avanzadas")
-                }
-                .into(),
-            ),
-        ));
-        if self.advanced {
-            self.advanced_rows(&mut rows);
+        if !self.only_photos() {
+            rows.push(Row::new(
+                Field::Advanced,
+                tr("Avanzado"),
+                Control::Button(
+                    if self.advanced {
+                        tr("Ocultar opciones avanzadas")
+                    } else {
+                        tr("Mostrar opciones avanzadas")
+                    }
+                    .into(),
+                ),
+            ));
+            if self.advanced {
+                self.advanced_rows(&mut rows);
+            }
         }
 
         rows.push(Row::info("", Control::Gap));
@@ -1030,7 +1078,16 @@ impl Form {
     /// La fila "Resultado": de qué códecs sale el archivo, en qué formato
     /// termina y si se convierte algo.
     fn result_row(&self) -> Row {
-        let (text, converts) = self.result();
+        let (mut text, mut converts) = self.result();
+        if self.wants_photos() {
+            let photos = photos::count_text(&self.info.photos);
+            if self.only_photos() {
+                text = format!("{photos} · {}", tr("en su propia carpeta"));
+                converts = false;
+            } else {
+                text = format!("{photos} + {text}");
+            }
+        }
         Row::info(tr("Archivo final"), Control::Result(text, converts))
     }
 
@@ -1680,6 +1737,10 @@ impl Form {
                 plain(&[tr("Solo este video"), tr("Toda la lista (elegir videos)")]),
                 usize::from(self.info.whole_list),
             ),
+            Field::Photos => (
+                plain(&["Fotos", "Fotos y música", "Solo música"]),
+                self.photo_mode,
+            ),
             Field::Mode => (plain(&[tr("Video"), tr("Solo audio")]), self.mode),
             Field::Quality => {
                 let mut options = second(&QUALITIES);
@@ -1919,6 +1980,7 @@ impl Form {
                     .checked_sub(1)
                     .and_then(|i| self.info.audio_streams().get(i).map(|f| f.id.clone()));
             }
+            Field::Photos => self.photo_mode = index,
             Field::Container => self.container = index,
             Field::Codec => self.codec = index,
             Field::GpuQuality => self.gpu_quality = (index + 1) as u8,
@@ -2451,6 +2513,9 @@ impl Form {
 
     /// El primer problema que impide descargar, con la fila donde está.
     fn problem(&self) -> Option<(Field, String)> {
+        if self.only_photos() {
+            return None;
+        }
         if self.picking() && self.video_stream.is_none() && self.audio_stream.is_none() {
             return Some((
                 Field::VideoStream,
@@ -2584,6 +2649,12 @@ impl Form {
             t if t.is_empty() => "video".to_string(),
             t => t,
         };
+        // Las fotos, y su música si se pidió, van juntas en una carpeta propia.
+        let folder = if self.wants_photos() {
+            folder.join(truncate_bytes(&title, 100))
+        } else {
+            folder
+        };
         let duration = if self.clip {
             self.clip_range().ok().map(|(start, end)| end - start)
         } else {
@@ -2602,6 +2673,12 @@ impl Form {
                 duration,
                 container: container::converted_by_app(target).then_some(target),
                 list_total: self.list_total(),
+                photos: if self.wants_photos() {
+                    self.info.photos.clone()
+                } else {
+                    Vec::new()
+                },
+                media: !self.only_photos(),
             },
             now,
         )
@@ -2701,6 +2778,12 @@ impl Form {
                 ));
             } else {
                 parts.push(tf!("lista de {count}", count = count));
+            }
+        }
+        if self.wants_photos() {
+            parts.push(photos::count_text(&self.info.photos));
+            if self.only_photos() {
+                return parts.join(" · ");
             }
         }
         if self.audio_only() {

@@ -1,6 +1,6 @@
 [package]
 name = "vget"
-version = "0.2.0"
+version = "0.3.0"
 edition = "2021"
 rust-version = "1.88"
 license = "MIT"
@@ -21,7 +21,7 @@ sys-locale = "0.3"
 # Ancho real en pantalla (títulos en chino, coreano, emojis)
 unicode-width = "0.2"
 tar = "0.4.46"
-ureq = { version = "3", features = ["platform-verifier"] }
+ureq = { version = "3", features = ["platform-verifier", "socks-proxy"] }
 zip = { version = "8", default-features = false, features = ["deflate"] }
 
 [target."cfg(unix)".dependencies]

@@ -37,6 +37,8 @@ pub struct Info {
     pub subtitles: Vec<Subtitle>,
     /// Todos los formatos que ofrece el sitio: video primero, de mayor a menor.
     pub formats: Vec<Format>,
+    /// Una publicación de fotos de TikTok; los formatos son su música.
+    pub photos: Vec<crate::photos::Photo>,
 }
 
 impl Info {
@@ -350,6 +352,7 @@ pub fn parse(url: &str, json: &str) -> Result<Info, String> {
                     .unwrap_or(entries.len() as u64)
             }),
         whole_list: false,
+        photos: Vec::new(),
         entries: crate::playlist::entries(&value),
         playlist_partial: value.get("entries").and_then(Value::as_array).is_some_and(
             |e| match value.get("playlist_count").and_then(Value::as_u64) {

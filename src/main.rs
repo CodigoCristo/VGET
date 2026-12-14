@@ -6,6 +6,7 @@ mod form;
 mod hw;
 mod i18n;
 mod media;
+mod photos;
 mod playlist;
 mod probe;
 mod process;
@@ -41,6 +42,13 @@ fn main() -> io::Result<()> {
         return check_tools();
     }
 
+    // Si vget falla, la terminal también queda como estaba. Va antes de `init`,
+    // que encadena el suyo a este.
+    let report = std::panic::take_hook();
+    std::panic::set_hook(Box::new(move |info| {
+        release_terminal();
+        report(info);
+    }));
     let mut terminal = ratatui::init();
     // Algunas consolas antiguas de Windows no soportan esto, por eso se ignora el error.
     let _ = execute!(stdout(), EnableBracketedPaste);
@@ -52,13 +60,25 @@ fn main() -> io::Result<()> {
     // Al salir se cierran las descargas en curso.
     app.shutdown();
 
-    let _ = execute!(
-        stdout(),
-        DisableBracketedPaste,
-        SetCursorStyle::DefaultUserShape
-    );
+    release_terminal();
+    // Los movimientos del mouse que ya venían en camino se descartan aquí; si
+    // no, la terminal los escribiría en la línea de comandos.
+    while event::poll(Duration::from_millis(30)).unwrap_or(false) {
+        if event::read().is_err() {
+            break;
+        }
+    }
     ratatui::restore();
     result
+}
+
+/// Apaga lo que vget enciende en la terminal. Sin esto, después de salir
+/// seguiría enviando cada movimiento del mouse como texto ("35;51;5M").
+fn release_terminal() {
+    // Por separado: si una consola no soporta una, las otras se aplican igual.
+    let _ = execute!(stdout(), DisableMouseCapture);
+    let _ = execute!(stdout(), DisableBracketedPaste);
+    let _ = execute!(stdout(), SetCursorStyle::DefaultUserShape);
 }
 
 fn run(terminal: &mut DefaultTerminal, app: &mut App) -> io::Result<()> {
@@ -69,8 +89,8 @@ fn run(terminal: &mut DefaultTerminal, app: &mut App) -> io::Result<()> {
     while !app.quit {
         app.tick();
         // El mouse se puede apagar en Ajustes (para seleccionar texto sin Shift).
-        if app.mouse != mouse_on {
-            mouse_on = app.mouse;
+        if app.wants_mouse() != mouse_on {
+            mouse_on = app.wants_mouse();
             let _ = if mouse_on {
                 execute!(stdout(), EnableMouseCapture)
             } else {

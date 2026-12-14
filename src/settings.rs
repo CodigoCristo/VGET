@@ -204,6 +204,11 @@ impl Settings {
         std::fs::rename(&temp, &path).map_err(|e| tf!("No se pudo guardar: {e}", e = e))
     }
 
+    /// Se usan las cookies de un navegador o de un archivo.
+    pub fn has_session(&self) -> bool {
+        !self.cookie_browser.is_empty() || !self.cookie_file.trim().is_empty()
+    }
+
     pub fn folder_path(&self) -> PathBuf {
         crate::folders::resolve(&self.folder)
     }
@@ -1134,7 +1139,7 @@ impl SettingsForm {
         }
     }
 
-    fn save(&mut self) -> Effect {
+    pub fn save(&mut self) -> Effect {
         if let Some((key, error)) = self.problem() {
             self.focus = key;
             self.notice = Some(tf!("No se guardó: {error}", error = error));

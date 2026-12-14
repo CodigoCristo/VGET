@@ -1,10 +1,10 @@
 use crate::i18n::{tf, tr};
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 use ratatui::crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 
 use crate::form::{Action, Form};
-use crate::probe::Probe;
+use crate::probe::{Probe, Session};
 use crate::queue::{self, Job, State};
 use crate::tools::{self, Component};
 
@@ -113,6 +113,10 @@ pub struct App {
     probe: Option<Probe>,
     /// Error de la última consulta.
     pub error: Option<String>,
+    /// Ese error se arregla con las cookies: Enter abre esa opción.
+    session: Option<Session>,
+    /// Ajustes se abrió por ese error: al elegir, se reintenta el enlace.
+    fixing_session: bool,
     pub form: Option<Form>,
     pub queue: queue::Shared,
     /// Descarga elegida en la lista (por id, para que no salte al cambiar la lista).
@@ -127,6 +131,8 @@ pub struct App {
     pub hits: std::cell::RefCell<Vec<(ratatui::layout::Rect, Hit)>>,
     /// Usar el mouse (se cambia en Ajustes con M).
     pub mouse: bool,
+    /// Hasta cuándo el mouse queda para la terminal (ver `wants_mouse`).
+    mouse_released: Option<Instant>,
     /// Pantalla de Ajustes abierta, con su borrador.
     pub settings: Option<crate::settings::SettingsForm>,
     /// Ventana de detalles de una descarga (Espacio en la lista): id y desplazamiento.
@@ -145,6 +151,8 @@ impl App {
             tools: tools::start(),
             probe: None,
             error: None,
+            session: None,
+            fixing_session: false,
             form: None,
             queue: queue::new(),
             selected: None,
@@ -153,6 +161,7 @@ impl App {
             gpu: None,
             hits: Default::default(),
             mouse: crate::settings::get().mouse,
+            mouse_released: None,
             settings: None,
             details: None,
         }
@@ -174,6 +183,8 @@ impl App {
             })),
             probe: None,
             error: None,
+            session: None,
+            fixing_session: false,
             form: None,
             queue: queue::new(),
             selected: None,
@@ -182,9 +193,18 @@ impl App {
             gpu: None,
             hits: Default::default(),
             mouse: true,
+            mouse_released: None,
             settings: None,
             details: None,
         }
+    }
+
+    /// El mouse es de vget: está activo en Ajustes y no se soltó para el zoom.
+    pub fn wants_mouse(&self) -> bool {
+        self.mouse
+            && self
+                .mouse_released
+                .is_none_or(|until| Instant::now() >= until)
     }
 
     /// Guarda una zona clicable (la última que se agrega queda encima).
@@ -205,6 +225,18 @@ impl App {
     pub fn on_mouse(&mut self, event: ratatui::crossterm::event::MouseEvent) {
         use ratatui::crossterm::event::{MouseButton, MouseEventKind};
         if !self.mouse {
+            return;
+        }
+        // Ctrl + rueda es el zoom de la terminal. Si llega aquí es que ella no lo
+        // hizo (Windows Terminal se lo pasa al programa): se suelta el mouse un
+        // momento y los siguientes giros ya hacen zoom.
+        if event.modifiers.contains(KeyModifiers::CONTROL)
+            && matches!(
+                event.kind,
+                MouseEventKind::ScrollDown | MouseEventKind::ScrollUp
+            )
+        {
+            self.mouse_released = Some(Instant::now() + Duration::from_millis(1500));
             return;
         }
         let hit = self.hit_at(event.column, event.row);
@@ -350,7 +382,11 @@ impl App {
                     self.screen = Screen::Options(Instant::now());
                 }
                 Err(error) => {
-                    self.error = Some(error);
+                    self.session = Session::of(&error);
+                    self.error = Some(match self.session {
+                        Some(session) => session.text().into(),
+                        None => error,
+                    });
                     self.screen = Screen::Failed(Instant::now());
                 }
             }
@@ -463,11 +499,42 @@ impl App {
         self.screen = Screen::Settings;
     }
 
+    /// Abre Ajustes con la lista de navegadores ya desplegada.
+    fn fix_session(&mut self) {
+        use crate::settings::Key;
+        self.error = None;
+        self.settings = None;
+        self.open_settings();
+        self.fixing_session = true;
+        if let Some(form) = self.settings.as_mut() {
+            form.focus = Key::CookieBrowser;
+            form.activate(Key::CookieBrowser);
+        }
+    }
+
     fn settings_effect(&mut self, effect: crate::settings::Effect) {
         use crate::settings::Effect;
+        let mut effect = effect;
+        if self.fixing_session && effect == Effect::None {
+            if let Some(form) = self.settings.as_mut() {
+                // Vino solo a esto: elegir el navegador ya guarda.
+                if form.draft.cookie_browser != form.saved.cookie_browser {
+                    effect = form.save();
+                }
+            }
+        }
+        if self.fixing_session && effect == Effect::Saved {
+            self.fixing_session = false;
+            self.settings = None;
+            self.mouse = crate::settings::get().mouse;
+            self.screen = Screen::Home;
+            self.search();
+            return;
+        }
         match effect {
             Effect::None => {}
             Effect::Leave => {
+                self.fixing_session = false;
                 self.settings = None;
                 self.status = None;
                 self.screen = Screen::Home;
@@ -542,6 +609,7 @@ impl App {
                 self.settings_effect(effect);
             }
             Screen::Failed(_) => match key.code {
+                KeyCode::Enter if self.session.is_some() => self.fix_session(),
                 // El enlace queda escrito para corregirlo.
                 KeyCode::Enter | KeyCode::Esc | KeyCode::Backspace => {
                     self.error = None;
@@ -776,6 +844,12 @@ impl App {
                     .iter()
                     .filter(|f| std::fs::remove_file(f).is_ok())
                     .count();
+                // La carpeta de las fotos se va con ellas, solo si quedó vacía.
+                if !job.request.photos.is_empty() {
+                    if let Some(folder) = job.file.as_ref().and_then(|f| f.parent()) {
+                        let _ = std::fs::remove_dir(folder);
+                    }
+                }
                 queue::cancel_or_remove(&self.queue, job.id);
                 self.details = None;
                 self.status = Some(if deleted > 0 {
@@ -850,5 +924,33 @@ impl App {
             self.probe = Some(Probe::start(url, false));
             self.screen = Screen::Searching(Instant::now());
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn enter_on_a_session_error_opens_the_browser_list() {
+        let mut app = App::for_tests();
+        app.screen = Screen::Failed(Instant::now());
+        app.session = Some(Session::Needed);
+        app.on_key(KeyEvent::from(KeyCode::Enter));
+        assert!(app.screen == Screen::Settings);
+        let form = app.settings.as_ref().unwrap();
+        assert_eq!(form.focus, crate::settings::Key::CookieBrowser);
+        assert!(form.chooser.is_some(), "la lista ya está abierta");
+        // Sin elegir nada, Esc cierra la lista y después Ajustes.
+        app.on_key(KeyEvent::from(KeyCode::Esc));
+        app.on_key(KeyEvent::from(KeyCode::Esc));
+        assert!(app.screen == Screen::Home);
+        assert!(!app.fixing_session);
+
+        // Cualquier otro error vuelve al enlace.
+        app.screen = Screen::Failed(Instant::now());
+        app.session = None;
+        app.on_key(KeyEvent::from(KeyCode::Enter));
+        assert!(app.screen == Screen::Home);
     }
 }
