@@ -176,6 +176,8 @@ impl Drop for Pages {
 fn query(url: &str, whole_list: bool, slot: &Mutex<Option<Child>>) -> Answer {
     let yt_dlp = tools::executable("yt-dlp").ok_or(tr("yt-dlp no está instalado"))?;
     let mut command = Command::new(yt_dlp);
+    // El JSON en UTF-8 también en Windows (con un pipe, Python usa la página de códigos).
+    command.env("PYTHONIOENCODING", "utf-8");
     command.args([
         // Solo lo que vget le pide, sin la configuración que haya en el sistema.
         "--ignore-config",

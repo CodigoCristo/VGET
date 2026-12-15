@@ -417,6 +417,9 @@ fn download(
 ) -> Result<(), String> {
     let yt_dlp = tools::executable("yt-dlp").ok_or(tr("yt-dlp no está instalado"))?;
     let mut command = Command::new(yt_dlp);
+    // En Windows, con la salida en un pipe, Python escribe en la página de
+    // códigos del sistema: "Región" no llegaría en UTF-8.
+    command.env("PYTHONIOENCODING", "utf-8");
     command.args([
         "--ignore-config",
         "--newline",
@@ -490,8 +493,13 @@ fn download(
         }
         text
     });
-    let stdout = child.stdout.take().expect("stdout con pipe");
-    for line in BufReader::new(stdout).lines().map_while(Result::ok) {
+    // Se lee todo aunque alguna línea no sea UTF-8: si vget dejara de leer,
+    // la siguiente escritura de yt-dlp fallaría (en Windows, "[Errno 22]
+    // Invalid argument") y la descarga se cortaría.
+    let mut reader = BufReader::new(child.stdout.take().expect("stdout con pipe"));
+    let mut buf = Vec::new();
+    while read_segment(&mut reader, &mut buf).unwrap_or(0) > 0 {
+        let line = String::from_utf8_lossy(&buf);
         if let Some(index) = line.find(MARK) {
             if let Ok(value) = serde_json::from_str::<Value>(&line[index + MARK.len()..]) {
                 update(shared, id, |job| apply(job, &value));
@@ -1030,8 +1038,10 @@ fn run_ffmpeg(
         let _ = stderr.read_to_string(&mut text);
         text
     });
-    let stdout = child.stdout.take().expect("stdout con pipe");
-    for line in BufReader::new(stdout).lines().map_while(Result::ok) {
+    let mut reader = BufReader::new(child.stdout.take().expect("stdout con pipe"));
+    let mut buf = Vec::new();
+    while read_segment(&mut reader, &mut buf).unwrap_or(0) > 0 {
+        let line = String::from_utf8_lossy(&buf);
         if let (Some(us), Some(total)) = (
             line.strip_prefix("out_time_us="),
             duration.filter(|d| *d > 0.0),
@@ -1222,6 +1232,18 @@ mod tests {
                 "frame=2 time=00:00:02.00",
                 "fin"
             ]
+        );
+
+        // Una línea que no es UTF-8 (yt-dlp en Windows con la página de
+        // códigos 1252) no corta la lectura: se sigue hasta el final.
+        let mut reader = BufReader::new(&b"[download] Destination: Regi\xf3n.mp4\nsigue\n"[..]);
+        let mut parts = Vec::new();
+        while read_segment(&mut reader, &mut buf).unwrap() > 0 {
+            parts.push(String::from_utf8_lossy(&buf).into_owned());
+        }
+        assert_eq!(
+            parts,
+            ["[download] Destination: Regi\u{fffd}n.mp4", "sigue"]
         );
     }
 
