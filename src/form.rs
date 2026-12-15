@@ -394,6 +394,8 @@ pub struct Request {
     pub media: bool,
     /// Historias de Facebook: la mejor calidad, uniendo video y sonido.
     pub best: bool,
+    /// Bajar con la sesión del navegador (el sitio la pidió al analizar).
+    pub cookies: bool,
 }
 
 pub enum Action {
@@ -2712,6 +2714,7 @@ impl Form {
                 },
                 media: !self.only_photos(),
                 best: self.story_quality == 0,
+                cookies: self.info.cookies,
             },
             now,
         )

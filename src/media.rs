@@ -39,6 +39,8 @@ pub struct Info {
     pub formats: Vec<Format>,
     /// Una publicación de fotos de TikTok; los formatos son su música.
     pub photos: Vec<crate::photos::Photo>,
+    /// Solo se pudo ver con la sesión del navegador (Automático la buscó).
+    pub cookies: bool,
 }
 
 impl Info {
@@ -377,6 +379,7 @@ pub fn parse(url: &str, json: &str) -> Result<Info, String> {
         audio_tracks,
         subtitles,
         formats: all,
+        cookies: false,
     })
 }
 

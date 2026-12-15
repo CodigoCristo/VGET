@@ -35,9 +35,10 @@ pub const FILE_NAMES: [&str; 4] = [
     "Fecha de subida Título",
 ];
 
-/// Navegadores que acepta `--cookies-from-browser`.
-const BROWSERS: [(&str, &str); 10] = [
-    ("", "Ninguno"),
+/// De dónde sale la sesión (ver `cookies.rs`): rookie lee los navegadores.
+const BROWSERS: [(&str, &str); 11] = [
+    (crate::cookies::AUTO, "Automático"),
+    (crate::cookies::NONE, "Ninguno"),
     ("brave", "Brave"),
     ("chrome", "Chrome"),
     ("chromium", "Chromium"),
@@ -204,9 +205,22 @@ impl Settings {
         std::fs::rename(&temp, &path).map_err(|e| tf!("No se pudo guardar: {e}", e = e))
     }
 
-    /// Se usan las cookies de un navegador o de un archivo.
+    /// Se usan siempre las cookies de un navegador elegido o de un archivo.
     pub fn has_session(&self) -> bool {
-        !self.cookie_browser.is_empty() || !self.cookie_file.trim().is_empty()
+        let browser = self.cookie_browser.as_str();
+        let chosen = browser != crate::cookies::AUTO && browser != crate::cookies::NONE;
+        chosen || !self.cookie_file.trim().is_empty()
+    }
+
+    /// Ni archivo ni navegador elegido: vget busca la sesión si hace falta.
+    pub fn automatic_session(&self) -> bool {
+        self.cookie_browser == crate::cookies::AUTO && self.cookie_file.trim().is_empty()
+    }
+
+    /// El archivo de cookies se usa (no hay un navegador elegido).
+    fn uses_cookie_file(&self) -> bool {
+        let browser = self.cookie_browser.as_str();
+        browser == crate::cookies::AUTO || browser == crate::cookies::NONE
     }
 
     pub fn folder_path(&self) -> PathBuf {
@@ -241,21 +255,13 @@ impl Settings {
         Some(path).filter(|p| p.is_file())
     }
 
-    /// Red y acceso: se usan al analizar y al descargar.
+    /// Red: se usa al analizar y al descargar. La sesión va aparte (`cookies.rs`).
     pub fn network_args(&self) -> Vec<String> {
         let mut args: Vec<String> = Vec::new();
         let mut pair = |flag: &str, value: String| {
             args.push(flag.into());
             args.push(value);
         };
-        if !self.cookie_browser.is_empty() {
-            pair("--cookies-from-browser", self.cookie_browser.clone());
-        } else if !self.cookie_file.trim().is_empty() {
-            pair(
-                "--cookies",
-                expand_home(self.cookie_file.trim()).display().to_string(),
-            );
-        }
         if !self.proxy.trim().is_empty() {
             pair("--proxy", self.proxy.trim().into());
         }
@@ -542,7 +548,7 @@ impl SettingsForm {
             }
         }
         if !d.cookie_file.trim().is_empty()
-            && d.cookie_browser.is_empty()
+            && d.uses_cookie_file()
             && !expand_home(d.cookie_file.trim()).is_file()
         {
             return Some((Key::CookieFile, tr("No se encontró ese archivo.").into()));
@@ -661,9 +667,15 @@ impl SettingsForm {
             Row::new(
                 Key::CookieBrowser,
                 tr("Cookies del navegador"),
-                Control::Choice(labels(&BROWSERS), index_of(&BROWSERS, &d.cookie_browser.as_str())),
+                Control::Choice(
+                    labels(&BROWSERS),
+                    index_of(&BROWSERS, &d.cookie_browser.as_str()),
+                ),
             )
-            .hint(tr("yt-dlp usa tu sesión del navegador para videos privados o con restricción de edad.")),
+            .hint(tr(
+                "Tu sesión del navegador, para videos privados o con restricción de edad.",
+            ))
+            .help(crate::cookies::hint(&d.cookie_browser)),
         );
         let mut cookie_file = text(
             Key::CookieFile,
@@ -671,9 +683,9 @@ impl SettingsForm {
             &d.cookie_file,
             tr("cookies.txt en formato Netscape"),
         )
-        .disabled(!d.cookie_browser.is_empty())
+        .disabled(!d.uses_cookie_file())
         .hint(tr("yt-dlp lee el archivo; vget no copia su contenido."));
-        if !d.cookie_browser.is_empty() {
+        if !d.uses_cookie_file() {
             cookie_file = cookie_file.help(tr("Se usan las cookies del navegador."));
         }
         rows.push(cookie_file);
@@ -1432,8 +1444,9 @@ mod tests {
             ..Settings::default()
         };
         let net = settings.network_args().join(" ");
-        assert!(net.contains("--cookies-from-browser firefox"));
-        assert!(!net.contains("--cookies "));
+        assert!(!net.contains("--cookies"));
+        assert!(settings.has_session());
+        assert!(!settings.automatic_session());
         assert!(net.contains("--proxy socks5://127.0.0.1:1080"));
         assert!(net.contains("--impersonate chrome"));
         assert!(net.contains("--socket-timeout 60"));

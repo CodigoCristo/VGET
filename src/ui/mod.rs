@@ -234,7 +234,7 @@ fn draw_home(frame: &mut Frame, area: Rect, app: &App, rows: &[&str], t: f64) {
         let wave_y = area.bottom() - wave_h;
         draw_wave(frame, centered(area, wave_w, wave_y, wave_h), t * speed);
     }
-    draw_version(frame, area);
+    draw_version(frame, area, app);
 }
 
 /// Rectángulo centrado horizontalmente y recortado para no salirse de la pantalla.
@@ -679,10 +679,31 @@ pub(crate) fn wrap(text: &str, width: usize, max_lines: usize) -> Vec<String> {
 }
 
 /// "v0.2.0" en la esquina de abajo a la izquierda, si la onda no llega ahí.
-fn draw_version(frame: &mut Frame, area: Rect) {
+fn draw_version(frame: &mut Frame, area: Rect, app: &App) {
     const VERSION: &str = concat!("v", env!("CARGO_PKG_VERSION"));
     let width = VERSION.len() as u16;
-    if area.height >= 12 && area.width >= INPUT_W + 2 * (width + 2) {
+    if area.height < 12 {
+        return;
+    }
+    // Versión nueva en GitHub: el aviso va en la esquina, sobre la onda.
+    if let Some(notice) = crate::update::notice(&crate::update::get(&app.update)) {
+        let room = (area.width as usize).saturating_sub(VERSION.len() + 4);
+        let notice = ellipsis(&notice, room);
+        let wide =
+            (VERSION.len() + 2 + unicode_width::UnicodeWidthStr::width(notice.as_str())) as u16;
+        let corner = Rect::new(area.x + 1, area.bottom() - 1, wide, 1);
+        let line = Line::from(vec![
+            VERSION.fg(gray(90)),
+            Span::raw("  "),
+            Span::from(notice).fg(WHITE).bold(),
+        ]);
+        frame.render_widget(Paragraph::new(line), corner);
+        app.hits
+            .borrow_mut()
+            .push((corner, crate::app::Hit::Update));
+        return;
+    }
+    if area.width >= INPUT_W + 2 * (width + 2) {
         let corner = Rect::new(area.x + 1, area.bottom() - 1, width, 1);
         frame.render_widget(Paragraph::new(VERSION.fg(gray(90))), corner);
     }
@@ -826,6 +847,24 @@ mod tests {
         assert!(small.contains("V G E T"), "logo chico");
         app.screen = Screen::Updating(Instant::now() - Duration::from_secs(3));
         assert!(render(&app, 100, 30).contains("Buscando actualizaciones"));
+    }
+
+    #[test]
+    fn new_version_notice_in_the_corner() {
+        use crate::update::{Release, State};
+        let mut app = App::for_tests();
+        app.screen = Screen::Home;
+        *app.update.lock().unwrap() = State::Available(Release {
+            version: "9.9.9".into(),
+            page: String::new(),
+            asset: None,
+        });
+        let screen = render(&app, 100, 30);
+        println!("{screen}");
+        let last = screen.lines().last().unwrap();
+        assert!(last.contains("v9.9.9: pulsa U para descargarla"), "{last}");
+        let narrow = render(&app, 50, 20);
+        assert!(narrow.lines().last().unwrap().contains('…'));
     }
 
     /// El crédito va bajo el logo y ninguna fila se corta, en cualquier idioma.

@@ -25,7 +25,13 @@ hecha con Rust y [Ratatui](https://ratatui.rs).
 - **Listas y canales.** Un selector con búsqueda, orden y duración para marcar
   solo los videos que quieres.
 - **Solo audio** en MP3, M4A, Opus, FLAC o WAV.
-- **Historias de Facebook**, en video o foto, con tu sesión del navegador.
+- **Historias de Facebook e Instagram:** con un enlace, todas las de esa persona,
+  fotos y videos, en su mejor calidad y en su propia carpeta. Usa tu sesión del
+  navegador.
+- **Tu sesión, sola:** si un sitio pide iniciar sesión, vget la toma de tu
+  navegador (Chrome, Firefox, Edge, Brave, Safari…) con
+  [rookie](https://github.com/thewh1teagle/rookie), solo para ese sitio.
+- **Avisa de versiones nuevas** y baja la de tu sistema con su SHA-256 revisado.
 - **Fotos de TikTok e Instagram:** todas las de la publicación, en el mayor tamaño
   que da el sitio. En TikTok, también con su música.
 - **Conversión a H.264, H.265 o AV1** con el procesador o con la GPU.
@@ -49,6 +55,36 @@ hecha con Rust y [Ratatui](https://ratatui.rs).
 
 VGET prueba la GPU al abrir y solo ofrece lo que funciona en tu equipo. Si no hay
 ninguna compatible, convierte con el procesador.
+
+### Historias e inicio de sesión
+
+Pega el enlace de una historia y VGET baja todas las de esa persona:
+
+- **Facebook:** `facebook.com/stories/…`, fotos y videos hasta 1080p.
+- **Instagram:** `instagram.com/stories/usuario/…` o una historia destacada
+  (`/stories/highlights/…`), fotos y videos.
+
+Las historias, los videos privados y los que tienen restricción de edad piden
+iniciar sesión. En **Ajustes → Red → Cookies del navegador**, el modo
+**Automático** (el de fábrica) busca tu sesión de ese sitio en tus navegadores
+solo cuando hace falta. También puedes elegir un navegador fijo, o **Ninguno**.
+VGET lee solo las cookies de ese sitio y se las pasa a yt-dlp en un archivo
+temporal que borra al terminar.
+
+| Sistema | Qué tener en cuenta |
+|---|---|
+| Linux | Funciona con Chrome, Chromium, Brave, Edge, Opera, Vivaldi y Firefox. |
+| Windows | Cierra Chrome o Edge antes: mientras están abiertos bloquean sus cookies. Desde Chrome 130 hace falta abrir VGET como administrador; Firefox no tiene ese límite. |
+| macOS | La primera vez, macOS pregunta si VGET puede usar la clave del navegador en el Llavero: elige **Permitir siempre**. Para Safari, la terminal necesita **Acceso total al disco**. |
+
+Si acabas de iniciar sesión, cierra el navegador y vuelve a abrirlo para que
+guarde la sesión.
+
+### Versiones nuevas
+
+Al abrir, VGET revisa si hay una versión nueva en GitHub y lo avisa abajo a la
+izquierda. Pulsa **U** y baja el archivo de tu sistema a Descargas, con su
+SHA-256 revisado.
 
 ## Instalar
 
@@ -198,3 +234,4 @@ con yt-dlp ni con los sitios que soporta.
 
 [MIT](LICENSE): puedes usar, modificar y compartir VGET, conservando el aviso de
 autoría. yt-dlp, FFmpeg y Deno se descargan aparte y tienen sus propias licencias.
+`vendor/rookie` es una copia de rookie (MIT) con los cambios de `vendor/rookie/VGET.md`.

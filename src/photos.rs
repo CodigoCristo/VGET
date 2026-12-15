@@ -1,5 +1,5 @@
 //! Publicaciones de fotos de TikTok (`/photo/…`) e Instagram (`/p/…`), e
-//! historias de Facebook (`/stories/…`, solo con sesión).
+//! historias de Facebook e Instagram (`/stories/…`, solo con sesión).
 //!
 //! yt-dlp no las soporta: de TikTok solo da la música, y solo con el enlace
 //! `/video/…`; en Instagram espera que todo sea video. Las respuestas que pide
@@ -117,69 +117,102 @@ pub fn from_page(url: &str, page: &str) -> Option<Post> {
         from_tiktok(page)
     } else if let Some(card) = story_card(url) {
         from_facebook_story(&card, page)
+    } else if let Some(reel) = instagram_reel(url) {
+        from_instagram_stories(&reel, page)
     } else {
         from_instagram(shortcode(url)?, page)
     }
 }
 
-/// La historia viene en los datos de la página (`<script … data-sjs>`), junto
-/// con otras del mismo grupo; se toma solo la del enlace.
+/// Las historias vienen en los datos de la página (`<script … data-sjs>`):
+/// el grupo del enlace con todas las de esa persona, fotos y videos, y otros
+/// grupos de contactos sin el video. Se toma el grupo que tiene la del enlace.
 fn from_facebook_story(card: &str, html: &str) -> Option<Post> {
-    html.split("<script type=\"application/json\"")
+    let mut found = Vec::new();
+    for json in html
+        .split("<script type=\"application/json\"")
         .skip(1)
         .filter_map(|chunk| {
             let (_, rest) = chunk.split_once('>')?;
             let (json, _) = rest.split_once("</script>")?;
             serde_json::from_str::<Value>(json).ok()
         })
-        .find_map(|json| find_story(&json, card))
+    {
+        find_stories(&json, card, &mut found);
+    }
+    // El mismo grupo aparece varias veces; a veces sin los videos.
+    found.into_iter().max_by_key(|post| post.items.len())
 }
 
-fn find_story(json: &Value, card: &str) -> Option<Post> {
+fn find_stories(json: &Value, card: &str, found: &mut Vec<Post>) {
     match json {
         Value::Object(map) => {
             if let Some(edges) = map
                 .get("unified_stories_with_notes")
                 .and_then(|stories| stories["edges"].as_array())
             {
-                let owner = map
-                    .get("story_bucket_owner")
-                    .and_then(|owner| owner["name"].as_str());
-                for edge in edges {
-                    let node = &edge["node"];
-                    if node["id"].as_str() != Some(card) {
-                        continue;
+                if edges
+                    .iter()
+                    .any(|edge| edge["node"]["id"].as_str() == Some(card))
+                {
+                    let owner = map
+                        .get("story_bucket_owner")
+                        .and_then(|owner| owner["name"].as_str());
+                    if let Some(post) = bucket(edges, owner) {
+                        found.push(post);
                     }
-                    let Some(item) = node["attachments"][0]["media"]
-                        .as_object()
-                        .and_then(|_| facebook_item(&node["attachments"][0]["media"]))
-                    else {
-                        continue;
-                    };
-                    let when = node["creation_time"]
-                        .as_i64()
-                        .and_then(|seconds| chrono::DateTime::from_timestamp(seconds, 0))
-                        .map(|time| {
-                            time.with_timezone(&chrono::Local)
-                                .format("%Y-%m-%d %H.%M")
-                                .to_string()
-                        });
-                    let title = [owner.map(String::from), when]
-                        .into_iter()
-                        .flatten()
-                        .collect::<Vec<_>>()
-                        .join(" - ");
-                    return Some(Post {
-                        items: vec![item],
-                        title: (!title.is_empty()).then(|| format!("{title} ({})", tr("historia"))),
-                    });
                 }
             }
-            map.values().find_map(|value| find_story(value, card))
+            for value in map.values() {
+                find_stories(value, card, found);
+            }
         }
-        Value::Array(list) => list.iter().find_map(|value| find_story(value, card)),
-        _ => None,
+        Value::Array(list) => {
+            for value in list {
+                find_stories(value, card, found);
+            }
+        }
+        _ => {}
     }
+}
+
+/// Todas las historias de un grupo, de la más antigua a la más nueva.
+fn bucket(edges: &[Value], owner: Option<&str>) -> Option<Post> {
+    let mut items = Vec::new();
+    let mut first = None;
+    for edge in edges {
+        let node = &edge["node"];
+        let media = &node["attachments"][0]["media"];
+        let Some(item) = media.as_object().and_then(|_| facebook_item(media)) else {
+            continue;
+        };
+        first = first.or(node["creation_time"].as_i64());
+        items.push(item);
+    }
+    if items.is_empty() {
+        return None;
+    }
+    let when = first
+        .and_then(|seconds| chrono::DateTime::from_timestamp(seconds, 0))
+        .map(|time| {
+            time.with_timezone(&chrono::Local)
+                .format("%Y-%m-%d %H.%M")
+                .to_string()
+        });
+    let title = [owner.map(String::from), when]
+        .into_iter()
+        .flatten()
+        .collect::<Vec<_>>()
+        .join(" - ");
+    let kind = if items.len() == 1 {
+        tr("historia")
+    } else {
+        tr("historias")
+    };
+    Some(Post {
+        items,
+        title: (!title.is_empty()).then(|| format!("{title} ({kind})")),
+    })
 }
 
 fn facebook_item(media: &Value) -> Option<Photo> {
@@ -336,6 +369,122 @@ fn shortcode(url: &str) -> Option<&str> {
     let mut parts = path.split('/').skip(3);
     parts.find(|part| matches!(*part, "p" | "reel" | "reels" | "tv"))?;
     parts.next().filter(|code| !code.is_empty())
+}
+
+/// La historia de Instagram del enlace: `/stories/<usuario>/<id>/` (todas las
+/// de esa persona) o `/stories/highlights/<id>/` (una historia destacada).
+#[derive(Debug, PartialEq)]
+enum Reel {
+    User(String),
+    Highlight(String),
+}
+
+fn instagram_reel(url: &str) -> Option<Reel> {
+    if !is_site(url, "instagram.com") {
+        return None;
+    }
+    let path = url.split(['?', '#']).next()?;
+    let mut parts = path.split('/').skip(3).filter(|part| !part.is_empty());
+    if parts.next()? != "stories" {
+        return None;
+    }
+    match (parts.next()?, parts.next()) {
+        ("highlights", Some(id)) => Some(Reel::Highlight(id.to_string())),
+        (user, _) => Some(Reel::User(user.to_ascii_lowercase())),
+    }
+}
+
+/// Las historias vienen dentro de la página (`xdt_api__v1__feed__reels_media`,
+/// en un `<script type="application/json">`) o en la respuesta de
+/// `feed/reels_media` que pide yt-dlp, que ya no siempre llega. yt-dlp además
+/// se queda solo con los videos: aquí se leen fotos y videos, en orden.
+fn from_instagram_stories(reel: &Reel, page: &str) -> Option<Post> {
+    let mut reels = Vec::new();
+    match serde_json::from_str::<Value>(page) {
+        Ok(json) => collect_reels(&json, &mut reels),
+        Err(_) => {
+            for json in page
+                .split("<script type=\"application/json\"")
+                .skip(1)
+                .filter_map(|chunk| {
+                    let (_, rest) = chunk.split_once('>')?;
+                    let (json, _) = rest.split_once("</script>")?;
+                    serde_json::from_str::<Value>(json).ok()
+                })
+            {
+                collect_reels(&json, &mut reels);
+            }
+        }
+    }
+    let found = reels
+        .into_iter()
+        .filter(|candidate| match reel {
+            Reel::Highlight(id) => {
+                let key = candidate["id"].as_str().unwrap_or_default();
+                key == format!("highlight:{id}") || key == id
+            }
+            Reel::User(name) => candidate["user"]["username"]
+                .as_str()
+                .is_some_and(|user| user.eq_ignore_ascii_case(name)),
+        })
+        // La misma historia puede venir dos veces; la más completa.
+        .max_by_key(|candidate| candidate["items"].as_array().map_or(0, Vec::len))?;
+    let list = found["items"].as_array()?;
+    let items: Vec<Photo> = list.iter().filter_map(instagram_item).collect();
+    if items.is_empty() {
+        return None;
+    }
+    let user = found["user"]["username"].as_str();
+    let when = list
+        .first()
+        .and_then(|item| item["taken_at"].as_i64())
+        .and_then(|seconds| chrono::DateTime::from_timestamp(seconds, 0))
+        .map(|time| {
+            time.with_timezone(&chrono::Local)
+                .format("%Y-%m-%d %H.%M")
+                .to_string()
+        });
+    let name = match (reel, found["title"].as_str()) {
+        (Reel::Highlight(_), Some(title)) => Some(title.to_string()),
+        _ => when,
+    };
+    let title = [user.map(String::from), name]
+        .into_iter()
+        .flatten()
+        .collect::<Vec<_>>()
+        .join(" - ");
+    let kind = if items.len() == 1 {
+        tr("historia")
+    } else {
+        tr("historias")
+    };
+    Some(Post {
+        items,
+        title: (!title.is_empty()).then(|| format!("{title} ({kind})")),
+    })
+}
+
+/// Los grupos de historias (`reels` o `reels_media`), estén donde estén.
+fn collect_reels(json: &Value, out: &mut Vec<Value>) {
+    match json {
+        Value::Object(map) => {
+            if let Some(Value::Object(reels)) = map.get("reels") {
+                out.extend(reels.values().cloned());
+            }
+            if let Some(Value::Array(reels)) = map.get("reels_media") {
+                out.extend(reels.iter().cloned());
+            }
+            for value in map.values() {
+                collect_reels(value, out);
+            }
+        }
+        Value::Array(list) => {
+            for value in list {
+                collect_reels(value, out);
+            }
+        }
+        _ => {}
+    }
 }
 
 fn from_instagram(code: &str, page: &str) -> Option<Post> {
@@ -589,12 +738,22 @@ mod tests {
                                  {"progressive_url": "https://f/hd.mp4", "metadata": {"quality": "HD"}}]}}});
         let page = format!(
             "<script type=\"application/json\" data-sjs>{}</script>",
-            serde_json::json!({"bucket": {"story_bucket_owner": {"name": "Ana"}, "unified_stories_with_notes": {"edges": [
-                {"node": {"id": "otra", "attachments": [{"media": {"__typename": "Photo", "image": {"uri": "https://f/no.jpg"}}}]}},
-                {"node": {"id": "UzpfSVNDOjI2ODk=", "creation_time": 1797299542, "attachments": [{"media": media}]}}]}}})
+            serde_json::json!({
+                "bucket": {"story_bucket_owner": {"name": "Ana"}, "unified_stories_with_notes": {"edges": [
+                    {"node": {"id": "anterior", "creation_time": 1797299000, "attachments": [{"media": {"__typename": "Photo", "image": {"uri": "https://f/1.jpg"}}}]}},
+                    {"node": {"id": "UzpfSVNDOjI2ODk=", "creation_time": 1797299542, "attachments": [{"media": media}]}}]}},
+                // El mismo grupo otra vez, sin los videos.
+                "extendedViewerBucket": {"unified_stories_with_notes": {"edges": [
+                    {"node": {"id": "UzpfSVNDOjI2ODk="}}]}},
+                // Otro contacto: no se mezcla.
+                "buckets": [{"story_bucket_owner": {"name": "Luis"}, "unified_stories_with_notes": {"edges": [
+                    {"node": {"id": "de-luis", "attachments": [{"media": {"__typename": "Photo", "image": {"uri": "https://f/luis.jpg"}}}]}}]}}]
+            })
         );
         let post = from_page(url, &page).unwrap();
-        let item = &post.items[0];
+        assert_eq!(post.items.len(), 2, "todas las de Ana, en orden");
+        assert_eq!(post.items[0].urls, ["https://f/1.jpg"]);
+        let item = &post.items[1];
         assert!(item.video);
         assert_eq!(item.urls, ["https://f/hd.mp4", "https://f/sd.mp4"]);
         let dash = item.dash.as_ref().unwrap();
@@ -603,12 +762,65 @@ mod tests {
             (1080, "https://f/1080.mp4")
         );
         assert_eq!(dash.audio.as_deref(), Some("https://f/a.mp4"));
-        assert!(post.title.unwrap().starts_with("Ana - 2026-"));
-        assert_eq!(count_text(&post.items), "1 video");
+        let title = post.title.unwrap();
+        assert!(
+            title.starts_with("Ana - 2026-") && title.ends_with("(historias)"),
+            "{title}"
+        );
+        assert_eq!(count_text(&post.items), "1 foto y 1 video");
         assert_eq!(
             best_dash(&manifest.replace("1920", "100")).unwrap().height,
             360
         );
+    }
+
+    #[test]
+    fn reads_instagram_stories() {
+        assert_eq!(
+            instagram_reel("https://www.instagram.com/stories/Ana.Pz/3712/?igsh=1"),
+            Some(Reel::User("ana.pz".into()))
+        );
+        assert_eq!(
+            instagram_reel("https://instagram.com/stories/highlights/1790/"),
+            Some(Reel::Highlight("1790".into()))
+        );
+        assert_eq!(instagram_reel("https://www.instagram.com/p/Xy/"), None);
+        assert!(may_have_photos("https://www.instagram.com/stories/ana/1/"));
+        let page = serde_json::json!({"reels": {"55": {"id": "55", "user": {"username": "ana.pz"}, "items": [
+            {"taken_at": 1797299000, "image_versions2": {"candidates": [
+                {"url": "https://i/s.jpg", "width": 320}, {"url": "https://i/b.jpg", "width": 1080}]}},
+            {"taken_at": 1797299500, "video_versions": [{"url": "https://i/v.mp4", "width": 720}],
+             "image_versions2": {"candidates": [{"url": "https://i/portada.jpg", "width": 720}]}}]}}})
+        .to_string();
+        let url = "https://www.instagram.com/stories/ana.pz/3712/";
+        let post = from_page(url, &page).unwrap();
+        assert_eq!(count_text(&post.items), "1 foto y 1 video");
+        assert_eq!(post.items[0].urls, ["https://i/b.jpg", "https://i/s.jpg"]);
+        assert_eq!(post.items[1].urls, ["https://i/v.mp4"]);
+        let title = post.title.unwrap();
+        assert!(
+            title.starts_with("ana.pz - 2026-") && title.ends_with("(historias)"),
+            "{title}"
+        );
+        // Dentro de la página, como la manda Instagram ahora.
+        let html = format!(
+            "<html><script type=\"application/json\" data-sjs>{}</script></html>",
+            serde_json::json!({"require": [["x", {"__bbox": {"result": {"data": {"xdt_api__v1__feed__reels_media": {"reels_media": [
+                {"id": "55", "user": {"username": "ana.pz"}, "items": [
+                    {"taken_at": 1797299000, "video_versions": [{"url": "https://i/1.mp4", "width": 720}]}]}]}}}}}]]})
+        );
+        assert_eq!(count_text(&from_page(url, &html).unwrap().items), "1 video");
+        // La respuesta de otra persona no sirve.
+        assert!(from_page("https://www.instagram.com/stories/luis/1/", &page).is_none());
+        let highlight = serde_json::json!({"reels": {"highlight:1790": {"id": "highlight:1790", "title": "Viaje",
+            "user": {"username": "ana.pz"}, "items": [{"image_versions2": {"candidates": [{"url": "https://i/h.jpg"}]}}]}}})
+        .to_string();
+        let post = from_page(
+            "https://www.instagram.com/stories/highlights/1790/",
+            &highlight,
+        )
+        .unwrap();
+        assert_eq!(post.title.as_deref(), Some("ana.pz - Viaje (historia)"));
     }
 
     #[test]

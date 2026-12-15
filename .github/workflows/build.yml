@@ -23,10 +23,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        # macOS en pausa: sus máquinas tienen colas de horas y frenaban el
-        # release. Para volver a probarlo: agregar macos-latest aquí y quitar
-        # el # de macos-universal más abajo.
-        os: [ubuntu-latest, windows-latest]
+        os: [ubuntu-latest, windows-latest, macos-latest]
     steps:
       - uses: actions/checkout@v7
       - uses: dtolnay/rust-toolchain@stable
@@ -60,10 +57,10 @@ jobs:
           - name: windows-arm64
             os: windows-11-arm
             target: aarch64-pc-windows-msvc
-          # Un solo archivo para Apple Silicon e Intel. En pausa (ver arriba).
-          # - name: macos-universal
-          #   os: macos-latest
-          #   target: aarch64-apple-darwin,x86_64-apple-darwin
+          # Un solo archivo para Apple Silicon e Intel.
+          - name: macos-universal
+            os: macos-latest
+            target: aarch64-apple-darwin,x86_64-apple-darwin
     steps:
       - uses: actions/checkout@v7
       - uses: dtolnay/rust-toolchain@stable
@@ -138,10 +135,11 @@ jobs:
           |---|---|
           | Windows 10 y 11 (Intel o AMD) | `vget-windows-x64.exe` |
           | Windows en ARM | `vget-windows-arm64.exe` |
+          | macOS (Apple Silicon e Intel) | `vget-macos-universal.tar.gz` |
           | Linux x64 | `vget-linux-x64.tar.gz` |
           | Linux ARM64 | `vget-linux-arm64.tar.gz` |
 
-          Los ejecutables de Windows no están firmados. Cómo abrirlos la
+          Los ejecutables de Windows y macOS no están firmados. Cómo abrirlos la
           primera vez: [Instalar](https://github.com/CodigoCristo/VGET#instalar).
           NOTAS
           gh release create "$GITHUB_REF_NAME" * --title "VGET $GITHUB_REF_NAME" \

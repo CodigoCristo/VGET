@@ -56,14 +56,35 @@ impl Drop for Probe {
 }
 
 fn run(url: &str, whole_list: bool, slot: &Mutex<Option<Child>>) -> Answer {
+    let first = attempt(url, whole_list, slot, false);
+    // Automático: sin sesión primero; si el sitio la pide, con la del navegador.
+    let error = match first {
+        Err(error) if crate::settings::get().automatic_session() && Session::login(&error) => error,
+        answer => return answer,
+    };
+    let access = crate::cookies::access(url, true)?;
+    if access.is_empty() {
+        return Err(error);
+    }
+    drop(access);
+    match attempt(url, whole_list, slot, true) {
+        Ok(mut info) => {
+            info.cookies = true;
+            Ok(info)
+        }
+        Err(error) => Err(crate::cookies::with_session(error)),
+    }
+}
+
+fn attempt(url: &str, whole_list: bool, slot: &Mutex<Option<Child>>, login: bool) -> Answer {
     // Las fotos de TikTok se piden con el enlace de video; un enlace corto
     // recién se sabe que es de fotos por el error de yt-dlp.
     if let Some(video) = photos::video_url(url) {
-        return query(&video, whole_list, slot);
+        return query(&video, whole_list, slot, login);
     }
-    match query(url, whole_list, slot) {
+    match query(url, whole_list, slot, login) {
         Err(error) => match photos::video_url_in(&error) {
-            Some(video) => query(&video, whole_list, slot),
+            Some(video) => query(&video, whole_list, slot, login),
             None => Err(error),
         },
         answer => answer,
@@ -83,7 +104,16 @@ pub enum Session {
 
 impl Session {
     pub fn of(error: &str) -> Option<Self> {
-        Self::with(error, crate::settings::get().has_session())
+        if crate::cookies::is_problem(error) {
+            return Some(Self::Unreadable);
+        }
+        let used = crate::settings::get().has_session() || crate::cookies::used_session(error);
+        Self::with(error, used)
+    }
+
+    /// El sitio pide iniciar sesión.
+    pub fn login(error: &str) -> bool {
+        Self::with(error, false) == Some(Self::Needed)
     }
 
     fn with(error: &str, has_session: bool) -> Option<Self> {
@@ -138,6 +168,7 @@ impl Session {
 /// El mismo aviso para una descarga que falló, con el mensaje original.
 pub fn explain(error: String) -> String {
     match Session::of(&error) {
+        _ if crate::cookies::is_problem(&error) => error,
         Some(session) => format!("{} ({error})", session.text()),
         None => error,
     }
@@ -173,7 +204,9 @@ impl Drop for Pages {
     }
 }
 
-fn query(url: &str, whole_list: bool, slot: &Mutex<Option<Child>>) -> Answer {
+fn query(url: &str, whole_list: bool, slot: &Mutex<Option<Child>>, login: bool) -> Answer {
+    // Vive hasta que yt-dlp termina: el cookies.txt temporal se borra al soltarlo.
+    let access = crate::cookies::access(url, login)?;
     let yt_dlp = tools::executable("yt-dlp").ok_or(tr("yt-dlp no está instalado"))?;
     let mut command = Command::new(yt_dlp);
     // El JSON en UTF-8 también en Windows (con un pipe, Python usa la página de códigos).
@@ -214,6 +247,7 @@ fn query(url: &str, whole_list: bool, slot: &Mutex<Option<Child>>) -> Answer {
     }
     command
         .args(crate::settings::get().network_args())
+        .args(access.args())
         .arg("--")
         .arg(url)
         .stdin(Stdio::null())
@@ -271,13 +305,13 @@ fn query(url: &str, whole_list: bool, slot: &Mutex<Option<Child>>) -> Answer {
                 .collect();
             Ok(info)
         }),
-        // yt-dlp no conoce las historias de Facebook, pero la página guardada sí
-        // las trae (con sesión).
+        // yt-dlp no conoce las historias de Facebook (y en Instagram descarta
+        // las fotos), pero la página guardada sí las trae (con sesión).
         _ => match pages.as_ref().and_then(|pages| pages.post(url)) {
             Some(post) => Ok(Info {
                 url: url.to_string(),
                 title: post.title.unwrap_or_else(|| tr("Historia").into()),
-                site: Some("facebook.com".into()),
+                site: crate::cookies::domains(url).into_iter().next(),
                 photos: post.items,
                 ..Info::default()
             }),

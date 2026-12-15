@@ -42,6 +42,30 @@ pub fn kill_tree(pid: u32) {
     }
 }
 
+/// Abre una página en el navegador.
+pub fn open_url(url: &str) -> Result<(), String> {
+    let mut command = if cfg!(windows) {
+        // "start" es de cmd; el primer argumento entre comillas es el título.
+        let mut c = Command::new("cmd");
+        c.args(["/C", "start", ""]);
+        c
+    } else if cfg!(target_os = "macos") {
+        Command::new("open")
+    } else {
+        Command::new("xdg-open")
+    };
+    command
+        .arg(url)
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null());
+    background(&mut command);
+    command
+        .spawn()
+        .map(|_| ())
+        .map_err(|e| tf!("No se pudo abrir: {e}", e = e))
+}
+
 /// Abre un archivo o carpeta con la aplicación del sistema.
 pub fn open(path: &Path) -> Result<(), String> {
     if !path.exists() {

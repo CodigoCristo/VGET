@@ -75,14 +75,29 @@ Revisar y actualizar sin abrir la interfaz:
      Instagram, si la publicación mezcla fotos y videos, se bajan todos en orden
      (los videos a 720p por lo general). yt-dlp no soporta fotos: vget las lee de
      la página, así que puede dejar de funcionar si el sitio la cambia.
-   - **Historias de Facebook** (`facebook.com/stories/…`): solo con sesión. Se baja
-     la del enlace: una foto, o un video en su mejor calidad (video y sonido por
-     separado, unidos con FFmpeg sin recodificar) o en el MP4 H.264 compatible.
-     Duran 24 horas. yt-dlp no las soporta: vget las lee de la página.
-   - Si un sitio pide iniciar sesión, vget lo dice: Enter abre la lista de
-     navegadores y, al elegir el tuyo, lo guarda y reintenta el enlace. Queda
-     activo para todos los sitios; se quita en Ajustes → Red → Cookies del
-     navegador.
+   - **Historias de Facebook** (`facebook.com/stories/…`): solo con sesión. Con
+     el enlace de una se bajan todas las de esa persona, fotos y videos, en orden
+     (`01.mp4`, `02.jpg`…). Los videos van en su mejor calidad (video y sonido
+     por separado, unidos con FFmpeg sin recodificar) o en el MP4 H.264
+     compatible. Duran 24 horas. yt-dlp no las soporta: vget las lee de la página.
+   - **Historias de Instagram** (`instagram.com/stories/usuario/…` o
+     `/stories/highlights/…`): solo con sesión. Todas las de esa persona, o las de
+     la historia destacada, fotos y videos. yt-dlp solo da los videos: vget lee
+     también las fotos de la respuesta de Instagram.
+   - Si un sitio pide iniciar sesión, con **Automático** (lo que viene de
+     fábrica) vget busca tu sesión de ese sitio en los navegadores instalados y
+     reintenta solo. Lee las cookies con rookie, solo las de ese sitio, y se las
+     pasa a yt-dlp en un archivo temporal que se borra al terminar.
+   - Si no la encuentra, lo dice: Enter abre la lista de navegadores y, al
+     elegir el tuyo, lo guarda y reintenta el enlace. Un navegador elegido se usa
+     siempre, en todos los sitios; **Ninguno** no usa ninguna sesión. Si
+     acabas de iniciar sesión, cierra el navegador y vuelve a abrirlo.
+   - En Windows, Chrome y Edge bloquean sus cookies mientras están abiertos:
+     vget pide cerrarlos (no los cierra él). Desde Chrome 130, además, solo se
+     leen abriendo vget como administrador; Firefox no tiene ese límite.
+   - En macOS, la primera vez el sistema pregunta si vget puede usar la clave
+     del navegador en el Llavero; elige «Permitir siempre». Para Safari, la
+     terminal necesita «Acceso total al disco».
    - Pista de audio, grabar un directo desde el inicio y **Recorte**
      (inicio, fin y corte preciso o rápido).
    - Carpeta y, en **Opciones avanzadas**: subtítulos, capítulos,
@@ -167,6 +182,10 @@ la carpeta de `VGET_CONFIG_DIR`:
   (`--impersonate`), región (`--xff`), versión de IP, tiempo de espera, pausa
   entre peticiones, descargar por partes, reintentos de página y conexiones
   con servidores antiguos. Se usan al analizar y al descargar.
+- **Versión de vget**: al abrir, vget mira en GitHub si hay una nueva. Si la
+  hay, lo dice abajo a la izquierda; U (con el campo vacío) o un clic baja el
+  archivo de tu sistema a Descargas, revisado con su SHA-256. Sin archivo para
+  tu sistema, abre la página de la versión.
 - **Motor de descarga**: versión y ruta de yt-dlp, FFmpeg/FFprobe y Deno,
   botones para buscar actualizaciones y abrir la carpeta, y programas propios
   (FFprobe se toma de la carpeta del FFmpeg propio).
@@ -214,7 +233,9 @@ y medio: el primer giro no hace nada y los siguientes ya hacen zoom.
 - `src/theme.rs`: escala de grises
 - `src/probe.rs`: analiza el enlace con el yt-dlp local
 - `src/media.rs`: datos del video (resoluciones, pistas de audio, subtítulos)
-- `src/photos.rs`: fotos de TikTok e Instagram, e historias de Facebook
+- `src/photos.rs`: fotos de TikTok e Instagram, e historias de Facebook e Instagram
+- `src/cookies.rs`: la sesión del navegador con rookie, en un cookies.txt temporal
+- `src/update.rs`: aviso de versión nueva de vget y descarga desde GitHub
 - `src/playlist.rs`: videos de una lista, lo marcado y `--playlist-items`
 - `src/form.rs`: opciones de descarga y argumentos para yt-dlp
 - `src/hw.rs`: detección de GPU (NVENC, AMF, VAAPI y VideoToolbox) con FFmpeg

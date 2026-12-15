@@ -1,6 +1,7 @@
 mod app;
 mod clipboard;
 mod container;
+mod cookies;
 mod folders;
 mod form;
 mod hw;
@@ -16,6 +17,7 @@ mod text;
 mod theme;
 mod tools;
 mod ui;
+mod update;
 
 use crate::i18n::tf;
 use std::io::{self, stdout};

@@ -453,8 +453,11 @@ fn download(
             .arg(format!("deno:{}", deno.display()));
     }
     let settings = crate::settings::get();
+    // Vive hasta que yt-dlp termina: el cookies.txt temporal se borra al soltarlo.
+    let access = crate::cookies::access(&request.url, request.cookies)?;
     command
         .args(settings.network_args())
+        .args(access.args())
         .args(settings.download_args())
         .args(&request.args)
         .arg("--")
@@ -1151,6 +1154,7 @@ mod tests {
                 photos: Vec::new(),
                 media: true,
                 best: true,
+                cookies: false,
             },
             state: State::Queued,
             percent: None,

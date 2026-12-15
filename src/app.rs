@@ -39,6 +39,8 @@ pub enum Hit {
     Button(usize),
     /// El resto de la lista flotante (un clic ahí no la cierra).
     Popup,
+    /// El aviso de versión nueva de vget, en la esquina.
+    Update,
 }
 
 /// Botones de la ventana de detalles.
@@ -137,6 +139,8 @@ pub struct App {
     pub settings: Option<crate::settings::SettingsForm>,
     /// Ventana de detalles de una descarga (Espacio en la lista): id y desplazamiento.
     pub details: Option<Details>,
+    /// Versión nueva de vget en GitHub.
+    pub update: crate::update::Shared,
 }
 
 impl App {
@@ -162,6 +166,7 @@ impl App {
             hits: Default::default(),
             mouse: crate::settings::get().mouse,
             mouse_released: None,
+            update: crate::update::start(),
             settings: None,
             details: None,
         }
@@ -194,6 +199,7 @@ impl App {
             hits: Default::default(),
             mouse: true,
             mouse_released: None,
+            update: Default::default(),
             settings: None,
             details: None,
         }
@@ -306,6 +312,7 @@ impl App {
                 }
                 Screen::Home => match hit {
                     Some(Hit::Input) => self.focus = Focus::Input,
+                    Some(Hit::Update) => crate::update::act(&self.update),
                     Some(Hit::Job(id)) => {
                         // Primer clic elige; el segundo abre lo descargado.
                         let again = self.focus == Focus::List && self.selected == Some(id);
@@ -384,6 +391,7 @@ impl App {
                 Err(error) => {
                     self.session = Session::of(&error);
                     self.error = Some(match self.session {
+                        _ if crate::cookies::is_problem(&error) => error,
                         Some(session) => session.text().into(),
                         None => error,
                     });
@@ -556,6 +564,14 @@ impl App {
         }
     }
 
+    /// Hay algo que hacer con U: descargar la versión nueva o abrir su carpeta.
+    fn update_waiting(&self) -> bool {
+        matches!(
+            crate::update::get(&self.update),
+            crate::update::State::Available(_) | crate::update::State::Saved { .. }
+        )
+    }
+
     pub fn shutdown(&self) {
         queue::shutdown(&self.queue);
     }
@@ -650,6 +666,12 @@ impl App {
             KeyCode::Char('s') | KeyCode::Char('S') if self.input.is_empty() && !ctrl => {
                 self.status = None;
                 self.open_settings();
+            }
+            // Igual con U: descargar la versión nueva de vget, si hay aviso.
+            KeyCode::Char('u') | KeyCode::Char('U')
+                if self.input.is_empty() && !ctrl && self.update_waiting() =>
+            {
+                crate::update::act(&self.update);
             }
             KeyCode::Enter => self.search(),
             _ => {
