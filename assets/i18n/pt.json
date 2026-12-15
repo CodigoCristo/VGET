@@ -641,5 +641,12 @@
   "en su propia carpeta": "em sua própria pasta",
   "Enter para corregir": "Enter para corrigir",
   "No se pudieron leer las cookies de ese navegador. Elige otro o ninguno.": "Não foi possível ler os cookies desse navegador. Escolha outro ou nenhum.",
-  "Este contenido pide iniciar sesión. Elige el navegador en Ajustes > Red > Cookies del navegador.": "Este conteúdo pede login. Escolha o navegador em Ajustes > Rede > Cookies do navegador."
+  "Este contenido pide iniciar sesión. Elige el navegador en Ajustes > Red > Cookies del navegador.": "Este conteúdo pede login. Escolha o navegador em Ajustes > Rede > Cookies do navegador.",
+  "1 video": "1 vídeo",
+  "{0} videos": "{0} vídeos",
+  "historia": "story",
+  "Historia": "Story",
+  "La mejor ({0}p)": "A melhor ({0}p)",
+  "MP4 H.264, el más compatible (720p o menos)": "MP4 H.264, o mais compatível (720p ou menos)",
+  "[vget] No se pudo la mejor calidad: {error}": "[vget] A melhor qualidade falhou: {error}"
 }

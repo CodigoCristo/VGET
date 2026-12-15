@@ -25,6 +25,7 @@ pub enum Field {
     Title,
     Scope,
     Photos,
+    StoryQuality,
     Mode,
     Quality,
     VideoStream,
@@ -391,6 +392,8 @@ pub struct Request {
     pub photos: Vec<Photo>,
     /// Bajar con yt-dlp; falso si solo se piden las fotos.
     pub media: bool,
+    /// Historias de Facebook: la mejor calidad, uniendo video y sonido.
+    pub best: bool,
 }
 
 pub enum Action {
@@ -424,6 +427,8 @@ pub struct Form {
     pub title: String,
     /// En una publicación de fotos: 0 fotos, 1 fotos y música, 2 solo música.
     photo_mode: usize,
+    /// Historias de Facebook: 0 la mejor calidad (en partes), 1 el MP4 compatible.
+    story_quality: usize,
     mode: usize,
     quality: usize,
     video_stream: Option<String>,
@@ -509,7 +514,9 @@ impl Form {
             title: clean_title(&info.title),
             hw,
             ffmpeg_ready,
-            focus: if info.photos.is_empty() {
+            focus: if info.photos.iter().any(|item| item.dash.is_some()) {
+                Field::StoryQuality
+            } else if info.photos.is_empty() {
                 Field::Mode
             } else {
                 // Sin música, esa fila no está: se enfoca la primera.
@@ -520,6 +527,7 @@ impl Form {
                 }
             },
             photo_mode: 0,
+            story_quality: 0,
             mode: usize::from(!info.has_video || defaults.audio),
             quality: defaults.quality_index(),
             video_stream: None,
@@ -757,6 +765,13 @@ impl Form {
                 Field::Photos,
                 tr("Descargar"),
                 self.choice_control(Field::Photos),
+            ));
+        }
+        if self.info.photos.iter().any(|item| item.dash.is_some()) {
+            rows.push(Row::new(
+                Field::StoryQuality,
+                tr("Calidad"),
+                self.choice_control(Field::StoryQuality),
             ));
         }
         if self.info.has_video {
@@ -1737,6 +1752,22 @@ impl Form {
                 plain(&[tr("Solo este video"), tr("Toda la lista (elegir videos)")]),
                 usize::from(self.info.whole_list),
             ),
+            Field::StoryQuality => {
+                let height = self
+                    .info
+                    .photos
+                    .iter()
+                    .filter_map(|item| item.dash.as_ref().map(|dash| dash.height))
+                    .max()
+                    .unwrap_or(0);
+                let mut options = vec![Opt::new(tf!("La mejor ({0}p)", 0 = height))];
+                // Sin la versión de siempre, no hay otra que elegir.
+                let compatible = self.info.photos.iter().any(|item| !item.urls.is_empty());
+                options.push(
+                    Opt::new("MP4 H.264, el más compatible (720p o menos)").disabled(!compatible),
+                );
+                (options, self.story_quality)
+            }
             Field::Photos => (
                 plain(&["Fotos", "Fotos y música", "Solo música"]),
                 self.photo_mode,
@@ -1981,6 +2012,7 @@ impl Form {
                     .and_then(|i| self.info.audio_streams().get(i).map(|f| f.id.clone()));
             }
             Field::Photos => self.photo_mode = index,
+            Field::StoryQuality => self.story_quality = index,
             Field::Container => self.container = index,
             Field::Codec => self.codec = index,
             Field::GpuQuality => self.gpu_quality = (index + 1) as u8,
@@ -2679,6 +2711,7 @@ impl Form {
                     Vec::new()
                 },
                 media: !self.only_photos(),
+                best: self.story_quality == 0,
             },
             now,
         )

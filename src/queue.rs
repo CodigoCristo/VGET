@@ -303,21 +303,36 @@ fn download_photos(
             job.item = Some((n as u32 + 1, total as u32));
             job.percent = Some(0.0);
         });
-        let saved = photos::download(
-            &agent,
-            photo,
-            &folder,
-            &name,
-            cancel,
-            &mut |done, size, speed| {
-                update(shared, id, |job| {
-                    job.speed = Some(speed);
-                    if size > 0 {
-                        job.percent = Some((done as f64 / size as f64 * 100.0).min(100.0));
-                    }
-                });
-            },
-        );
+        let mut progress = |done: u64, size: u64, speed: f64| {
+            update(shared, id, |job| {
+                job.speed = Some(speed);
+                if size > 0 {
+                    job.percent = Some((done as f64 / size as f64 * 100.0).min(100.0));
+                }
+            });
+        };
+        // La mejor calidad viene en partes; si algo falla, el MP4 de siempre.
+        let best = photo
+            .dash
+            .as_ref()
+            .filter(|_| request.best)
+            .and_then(|dash| {
+                let joined = download_dash(&agent, dash, &folder, &name, cancel, &mut progress);
+                if let Err(error) = &joined {
+                    update(shared, id, |job| {
+                        push_log(
+                            job,
+                            tf!("[vget] No se pudo la mejor calidad: {error}", error = error),
+                        )
+                    });
+                }
+                joined.ok()
+            });
+        let saved = match best {
+            Some(path) => Ok(path),
+            None if photo.urls.is_empty() => Err(tr("El sitio no devolvió una imagen").into()),
+            None => photos::download(&agent, photo, &folder, &name, cancel, &mut progress),
+        };
         match saved {
             Ok(path) => files.push(path),
             Err(error) => {
@@ -360,6 +375,38 @@ fn download_photos(
     // "Abrir archivo" abre la primera foto.
     update(shared, id, |job| job.file = first);
     result.map_err(|e| tf!("Las fotos se guardaron, pero la música falló: {e}", e = e))
+}
+
+/// Video y sonido por separado, unidos con FFmpeg sin recodificar.
+fn download_dash(
+    agent: &ureq::Agent,
+    dash: &photos::Dash,
+    folder: &std::path::Path,
+    name: &str,
+    cancel: &AtomicBool,
+    progress: &mut dyn FnMut(u64, u64, f64),
+) -> Result<PathBuf, String> {
+    let ffmpeg = tools::executable("ffmpeg").ok_or(tr("FFmpeg no está instalado"))?;
+    let video = folder.join(format!(".{name}.video.part"));
+    let audio = folder.join(format!(".{name}.audio.part"));
+    let output = folder.join(format!("{name}.mp4"));
+    let result = (|| {
+        photos::download_file(agent, &dash.video, &video, cancel, progress)?;
+        if let Some(url) = &dash.audio {
+            photos::download_file(agent, url, &audio, cancel, progress)?;
+        }
+        if cancel.load(Ordering::Relaxed) {
+            return Err(String::new());
+        }
+        let audio = dash.audio.as_ref().map(|_| audio.as_path());
+        photos::merge(&ffmpeg, &video, audio, &output)
+    })();
+    let _ = std::fs::remove_file(&video);
+    let _ = std::fs::remove_file(&audio);
+    if result.is_err() {
+        let _ = std::fs::remove_file(&output);
+    }
+    result.map(|()| output)
 }
 
 fn download(
@@ -1093,6 +1140,7 @@ mod tests {
                 list_total: Some(73),
                 photos: Vec::new(),
                 media: true,
+                best: true,
             },
             state: State::Queued,
             percent: None,

@@ -75,6 +75,10 @@ Revisar y actualizar sin abrir la interfaz:
      Instagram, si la publicación mezcla fotos y videos, se bajan todos en orden
      (los videos a 720p por lo general). yt-dlp no soporta fotos: vget las lee de
      la página, así que puede dejar de funcionar si el sitio la cambia.
+   - **Historias de Facebook** (`facebook.com/stories/…`): solo con sesión. Se baja
+     la del enlace: una foto, o un video en su mejor calidad (video y sonido por
+     separado, unidos con FFmpeg sin recodificar) o en el MP4 H.264 compatible.
+     Duran 24 horas. yt-dlp no las soporta: vget las lee de la página.
    - Si un sitio pide iniciar sesión, vget lo dice: Enter abre la lista de
      navegadores y, al elegir el tuyo, lo guarda y reintenta el enlace. Queda
      activo para todos los sitios; se quita en Ajustes → Red → Cookies del
@@ -210,7 +214,7 @@ y medio: el primer giro no hace nada y los siguientes ya hacen zoom.
 - `src/theme.rs`: escala de grises
 - `src/probe.rs`: analiza el enlace con el yt-dlp local
 - `src/media.rs`: datos del video (resoluciones, pistas de audio, subtítulos)
-- `src/photos.rs`: publicaciones de fotos de TikTok e Instagram
+- `src/photos.rs`: fotos de TikTok e Instagram, e historias de Facebook
 - `src/playlist.rs`: videos de una lista, lo marcado y `--playlist-items`
 - `src/form.rs`: opciones de descarga y argumentos para yt-dlp
 - `src/hw.rs`: detección de GPU (NVENC, AMF, VAAPI y VideoToolbox) con FFmpeg

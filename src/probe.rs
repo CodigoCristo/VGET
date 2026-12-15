@@ -93,7 +93,9 @@ impl Session {
             "dpapi",
             "failed to decrypt",
         ];
-        const LOGIN: [&str; 16] = [
+        const LOGIN: [&str; 17] = [
+            // Facebook manda a iniciar sesión en vez de mostrar la historia.
+            "facebook.com/login",
             "login required",
             "log in",
             "logged-in",
@@ -267,7 +269,18 @@ fn query(url: &str, whole_list: bool, slot: &Mutex<Option<Child>>) -> Answer {
                 .collect();
             Ok(info)
         }),
-        _ => Err(clean_error(&errors)),
+        // yt-dlp no conoce las historias de Facebook, pero la página guardada sí
+        // las trae (con sesión).
+        _ => match pages.as_ref().and_then(|pages| pages.post(url)) {
+            Some(post) => Ok(Info {
+                url: url.to_string(),
+                title: post.title.unwrap_or_else(|| tr("Historia").into()),
+                site: Some("facebook.com".into()),
+                photos: post.items,
+                ..Info::default()
+            }),
+            None => Err(clean_error(&errors)),
+        },
     }
 }
 
@@ -296,6 +309,8 @@ mod tests {
         assert_eq!(Session::with(private, true), Some(Session::Rejected));
         let locked = "could not find chrome cookies database in \"/home/a\"";
         assert_eq!(Session::with(locked, true), Some(Session::Unreadable));
+        let story = "Unsupported URL: https://www.facebook.com/login.php?next=https%3A%2F%2Fwww.facebook.com%2Fstories";
+        assert_eq!(Session::with(story, false), Some(Session::Needed));
         assert_eq!(
             Session::with("[youtube] abc: Video unavailable", true),
             None

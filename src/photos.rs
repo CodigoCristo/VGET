@@ -1,4 +1,5 @@
-//! Publicaciones de fotos de TikTok (`/photo/…`) e Instagram (`/p/…`).
+//! Publicaciones de fotos de TikTok (`/photo/…`) e Instagram (`/p/…`), e
+//! historias de Facebook (`/stories/…`, solo con sesión).
 //!
 //! yt-dlp no las soporta: de TikTok solo da la música, y solo con el enlace
 //! `/video/…`; en Instagram espera que todo sea video. Las respuestas que pide
@@ -23,6 +24,17 @@ pub struct Photo {
     pub urls: Vec<String>,
     /// En Instagram, una publicación puede mezclar fotos y videos.
     pub video: bool,
+    /// Historias de Facebook: el video en su mejor calidad, en partes.
+    pub dash: Option<Dash>,
+}
+
+/// Video y sonido por separado, como los sirve Facebook en su mejor calidad.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Dash {
+    pub video: String,
+    pub audio: Option<String>,
+    /// El lado corto: un video vertical de 1080x1920 es 1080p.
+    pub height: u64,
 }
 
 /// Lo que trae la página de una publicación con fotos.
@@ -37,6 +49,8 @@ pub struct Post {
 pub fn count_text(items: &[Photo]) -> String {
     let videos = items.iter().filter(|item| item.video).count();
     let photos = match items.len() - videos {
+        0 if videos == 1 => return tr("1 video").to_string(),
+        0 => return tf!("{0} videos", 0 = videos),
         1 => tr("1 foto").to_string(),
         n => tf!("{0} fotos", 0 = n),
     };
@@ -59,7 +73,24 @@ fn is_site(url: &str, site: &str) -> bool {
 
 /// Un sitio con publicaciones de fotos que vget sabe leer.
 pub fn may_have_photos(url: &str) -> bool {
-    is_tiktok(url) || is_site(url, "instagram.com")
+    is_tiktok(url) || is_site(url, "instagram.com") || story_card(url).is_some()
+}
+
+/// La historia de un enlace de Facebook: `/stories/<grupo>/<historia>/` o
+/// `/stories/?card_id=<historia>`.
+fn story_card(url: &str) -> Option<String> {
+    if !is_site(url, "facebook.com") {
+        return None;
+    }
+    let (path, query) = url.split_once('?').unwrap_or((url, ""));
+    let mut parts = path.split('/').skip(3);
+    parts.find(|part| *part == "stories")?;
+    let card = parts.nth(1).filter(|card| !card.is_empty()).or_else(|| {
+        query
+            .split('&')
+            .find_map(|pair| pair.strip_prefix("card_id="))
+    })?;
+    Some(card.replace("%3D", "=").replace("%3d", "="))
 }
 
 /// Un enlace de TikTok, también los cortos (`vm.tiktok.com`).
@@ -84,8 +115,193 @@ pub fn video_url_in(error: &str) -> Option<String> {
 pub fn from_page(url: &str, page: &str) -> Option<Post> {
     if is_tiktok(url) {
         from_tiktok(page)
+    } else if let Some(card) = story_card(url) {
+        from_facebook_story(&card, page)
     } else {
         from_instagram(shortcode(url)?, page)
+    }
+}
+
+/// La historia viene en los datos de la página (`<script … data-sjs>`), junto
+/// con otras del mismo grupo; se toma solo la del enlace.
+fn from_facebook_story(card: &str, html: &str) -> Option<Post> {
+    html.split("<script type=\"application/json\"")
+        .skip(1)
+        .filter_map(|chunk| {
+            let (_, rest) = chunk.split_once('>')?;
+            let (json, _) = rest.split_once("</script>")?;
+            serde_json::from_str::<Value>(json).ok()
+        })
+        .find_map(|json| find_story(&json, card))
+}
+
+fn find_story(json: &Value, card: &str) -> Option<Post> {
+    match json {
+        Value::Object(map) => {
+            if let Some(edges) = map
+                .get("unified_stories_with_notes")
+                .and_then(|stories| stories["edges"].as_array())
+            {
+                let owner = map
+                    .get("story_bucket_owner")
+                    .and_then(|owner| owner["name"].as_str());
+                for edge in edges {
+                    let node = &edge["node"];
+                    if node["id"].as_str() != Some(card) {
+                        continue;
+                    }
+                    let Some(item) = node["attachments"][0]["media"]
+                        .as_object()
+                        .and_then(|_| facebook_item(&node["attachments"][0]["media"]))
+                    else {
+                        continue;
+                    };
+                    let when = node["creation_time"]
+                        .as_i64()
+                        .and_then(|seconds| chrono::DateTime::from_timestamp(seconds, 0))
+                        .map(|time| {
+                            time.with_timezone(&chrono::Local)
+                                .format("%Y-%m-%d %H.%M")
+                                .to_string()
+                        });
+                    let title = [owner.map(String::from), when]
+                        .into_iter()
+                        .flatten()
+                        .collect::<Vec<_>>()
+                        .join(" - ");
+                    return Some(Post {
+                        items: vec![item],
+                        title: (!title.is_empty()).then(|| format!("{title} ({})", tr("historia"))),
+                    });
+                }
+            }
+            map.values().find_map(|value| find_story(value, card))
+        }
+        Value::Array(list) => list.iter().find_map(|value| find_story(value, card)),
+        _ => None,
+    }
+}
+
+fn facebook_item(media: &Value) -> Option<Photo> {
+    match media["__typename"].as_str()? {
+        "Photo" => Some(Photo {
+            urls: secure(&media["image"]["uri"]).into_iter().collect(),
+            ..Default::default()
+        }),
+        "Video" => {
+            let result = &media["videoDeliveryResponseFragment"]["videoDeliveryResponseResult"];
+            // El .mp4 de siempre: HD primero; si no viene, el de antes.
+            let mut progressive: Vec<(bool, String)> = result["progressive_urls"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .filter_map(|item| {
+                    let hd = item["metadata"]["quality"].as_str() == Some("HD");
+                    Some((hd, secure(&item["progressive_url"])?))
+                })
+                .collect();
+            progressive.sort_by_key(|(hd, _)| !hd);
+            let mut urls: Vec<String> = progressive.into_iter().map(|(_, url)| url).collect();
+            if urls.is_empty() {
+                urls.extend(secure(&media["playable_url"]));
+            }
+            let dash = result["dash_manifests"][0]["manifest_xml"]
+                .as_str()
+                .and_then(best_dash);
+            (!urls.is_empty() || dash.is_some()).then_some(Photo {
+                urls,
+                video: true,
+                dash,
+            })
+        }
+        _ => None,
+    }
+}
+
+/// El video más alto y el sonido de un manifiesto DASH de Facebook.
+fn best_dash(manifest: &str) -> Option<Dash> {
+    let mut video: Option<(u64, String)> = None;
+    let mut audio = None;
+    for representation in manifest.split("<Representation").skip(1) {
+        let head = representation.split('>').next().unwrap_or("");
+        let attribute = |name: &str| {
+            head.split(&format!(" {name}=\""))
+                .nth(1)
+                .and_then(|rest| rest.split('"').next())
+        };
+        let Some(url) = representation
+            .split("<BaseURL>")
+            .nth(1)
+            .and_then(|rest| rest.split("</BaseURL>").next())
+            .map(|url| url.replace("&amp;", "&"))
+            .filter(|url| url.starts_with("https://"))
+        else {
+            continue;
+        };
+        let mime = attribute("mimeType").unwrap_or("");
+        if mime.starts_with("audio/") {
+            audio.get_or_insert(url);
+        } else if mime.starts_with("video/") {
+            let side = |name| attribute(name).and_then(|v| v.parse::<u64>().ok());
+            let height = match (side("width"), side("height")) {
+                (Some(w), Some(h)) => w.min(h),
+                (w, h) => w.or(h).unwrap_or(0),
+            };
+            if video.as_ref().is_none_or(|(best, _)| height > *best) {
+                video = Some((height, url));
+            }
+        }
+    }
+    let (height, video) = video?;
+    Some(Dash {
+        video,
+        audio,
+        height,
+    })
+}
+
+/// Baja un archivo entero a `path`; devuelve su extensión según el contenido.
+pub fn download_file(
+    agent: &ureq::Agent,
+    url: &str,
+    path: &Path,
+    cancel: &AtomicBool,
+    progress: &mut dyn FnMut(u64, u64, f64),
+) -> Result<&'static str, String> {
+    fetch(agent, url, path, cancel, progress)
+}
+
+/// Une video y sonido sin recodificar, en un MP4 que se abre en cualquier lado.
+pub fn merge(
+    ffmpeg: &Path,
+    video: &Path,
+    audio: Option<&Path>,
+    output: &Path,
+) -> Result<(), String> {
+    let mut command = std::process::Command::new(ffmpeg);
+    command
+        .args(["-hide_banner", "-nostdin", "-loglevel", "error", "-y", "-i"])
+        .arg(video);
+    if let Some(audio) = audio {
+        command
+            .arg("-i")
+            .arg(audio)
+            .args(["-map", "0:v:0", "-map", "1:a:0"]);
+    }
+    command
+        .args(["-c", "copy", "-movflags", "+faststart"])
+        .arg(output)
+        .stdin(std::process::Stdio::null())
+        .stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::piped());
+    crate::process::background(&mut command);
+    let result = command.output().map_err(|e| e.to_string())?;
+    if result.status.success() {
+        Ok(())
+    } else {
+        Err(crate::probe::clean_error(&String::from_utf8_lossy(
+            &result.stderr,
+        )))
     }
 }
 
@@ -100,6 +316,7 @@ fn from_tiktok(html: &str) -> Option<Post> {
         .as_array()?
         .iter()
         .map(|image| Photo {
+            dash: None,
             urls: image["imageURL"]["urlList"]
                 .as_array()
                 .into_iter()
@@ -175,6 +392,7 @@ fn instagram_item(media: &Value) -> Option<Photo> {
     (!urls.is_empty()).then_some(Photo {
         urls,
         video: videos.is_some(),
+        dash: None,
     })
 }
 
@@ -355,6 +573,42 @@ mod tests {
         );
         assert_eq!(shortcode("https://www.instagram.com/ana/"), None);
         assert!(may_have_photos(url) && !may_have_photos("https://youtu.be/x"));
+    }
+
+    #[test]
+    fn reads_a_facebook_story() {
+        let url = "https://www.facebook.com/stories/2265/UzpfSVNDOjI2ODk=/?view_single=1";
+        assert_eq!(story_card(url).as_deref(), Some("UzpfSVNDOjI2ODk="));
+        let old = "https://www.facebook.com/stories/?campaign_id=3&card_id=UzpfSVNDOjQy%3D";
+        assert_eq!(story_card(old).as_deref(), Some("UzpfSVNDOjQy="));
+        assert!(story_card("https://www.facebook.com/reel/123").is_none());
+        let manifest = r#"<MPD><Representation id="v1" mimeType="video/mp4" width="360" height="640"><BaseURL>https://f/360.mp4?a=1&amp;b=2</BaseURL></Representation><Representation id="v2" mimeType="video/mp4" width="1080" height="1920"><BaseURL>https://f/1080.mp4</BaseURL></Representation><Representation id="a" mimeType="audio/mp4"><BaseURL>https://f/a.mp4</BaseURL></Representation></MPD>"#;
+        let media = serde_json::json!({"__typename": "Video", "videoDeliveryResponseFragment": {"videoDeliveryResponseResult": {
+            "dash_manifests": [{"manifest_xml": manifest}],
+            "progressive_urls": [{"progressive_url": "https://f/sd.mp4", "metadata": {"quality": "SD"}},
+                                 {"progressive_url": "https://f/hd.mp4", "metadata": {"quality": "HD"}}]}}});
+        let page = format!(
+            "<script type=\"application/json\" data-sjs>{}</script>",
+            serde_json::json!({"bucket": {"story_bucket_owner": {"name": "Ana"}, "unified_stories_with_notes": {"edges": [
+                {"node": {"id": "otra", "attachments": [{"media": {"__typename": "Photo", "image": {"uri": "https://f/no.jpg"}}}]}},
+                {"node": {"id": "UzpfSVNDOjI2ODk=", "creation_time": 1797299542, "attachments": [{"media": media}]}}]}}})
+        );
+        let post = from_page(url, &page).unwrap();
+        let item = &post.items[0];
+        assert!(item.video);
+        assert_eq!(item.urls, ["https://f/hd.mp4", "https://f/sd.mp4"]);
+        let dash = item.dash.as_ref().unwrap();
+        assert_eq!(
+            (dash.height, dash.video.as_str()),
+            (1080, "https://f/1080.mp4")
+        );
+        assert_eq!(dash.audio.as_deref(), Some("https://f/a.mp4"));
+        assert!(post.title.unwrap().starts_with("Ana - 2026-"));
+        assert_eq!(count_text(&post.items), "1 video");
+        assert_eq!(
+            best_dash(&manifest.replace("1920", "100")).unwrap().height,
+            360
+        );
     }
 
     #[test]
