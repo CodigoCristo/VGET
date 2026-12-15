@@ -15,7 +15,7 @@ use ratatui::crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 use crate::container::{self, codec_name, ffmpeg_codec, Handling, Kind};
 use crate::folders;
 use crate::hw::{self, Codec, Provider};
-use crate::media::{clean_title, format_timecode, parse_timecode, Format, Info};
+use crate::media::{clean_title, format_timecode, parse_timecode, short_title, Format, Info};
 use crate::photos::{self, Photo};
 use crate::playlist::{Outcome, Picker, Selection};
 use crate::text::TextInput;
@@ -511,7 +511,7 @@ impl Form {
     pub fn new(info: Info, hw: hw::Info, ffmpeg_ready: bool) -> Self {
         let defaults = crate::settings::get();
         Self {
-            title: clean_title(&info.title),
+            title: short_title(&info.title),
             hw,
             ffmpeg_ready,
             focus: if info.photos.iter().any(|item| item.dash.is_some()) {

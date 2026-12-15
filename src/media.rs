@@ -434,6 +434,73 @@ pub fn clean_title(title: &str) -> String {
     }
 }
 
+/// Letras como máximo en el nombre que propone vget (se puede editar).
+const TITLE_CHARS: usize = 80;
+
+/// El título limpio y corto para el nombre del archivo. Facebook usa como
+/// título toda la descripción, con "23K views · 867 reactions" delante: eso
+/// se quita, y lo que pase de `TITLE_CHARS` se corta en un espacio.
+pub fn short_title(title: &str) -> String {
+    let clean = clean_title(title);
+    // Solo si es una lista de contadores ("… views · …"): "1984 views of
+    // Orwell" se queda igual.
+    let mut rest = clean.as_str();
+    if skip_counter(rest).is_some_and(|next| next.trim_start().starts_with('·')) {
+        while let Some(next) = skip_counter(rest) {
+            rest = next;
+        }
+    }
+    let rest = rest.trim_start_matches(['·', '|', '-', ' ']);
+    let title = if rest.is_empty() {
+        clean.as_str()
+    } else {
+        rest
+    };
+    if title.chars().count() <= TITLE_CHARS {
+        return title.to_string();
+    }
+    let cut: String = title.chars().take(TITLE_CHARS).collect();
+    // En el último espacio, si no queda demasiado corto.
+    let cut = match cut.rfind(' ') {
+        Some(space) if cut[..space].chars().count() >= TITLE_CHARS / 2 => &cut[..space],
+        _ => cut.as_str(),
+    };
+    cut.trim_end_matches(['.', ',', ';', '·', '|', '-', ' '])
+        .to_string()
+}
+
+/// "23K views · " o "1,2 mil reacciones " al inicio: devuelve lo que sigue.
+fn skip_counter(text: &str) -> Option<&str> {
+    let text = text.trim_start_matches(['·', '|', ' ']);
+    let number = text
+        .find(|c: char| !(c.is_ascii_digit() || matches!(c, '.' | ',' | 'K' | 'M' | 'B' | 'k')))
+        .unwrap_or(text.len());
+    if number == 0 || !text.starts_with(|c: char| c.is_ascii_digit()) {
+        return None;
+    }
+    let mut rest = text[number..].trim_start();
+    if let Some(after) = rest.strip_prefix("mil ") {
+        rest = after;
+    }
+    let word_end = rest.find(' ').unwrap_or(rest.len());
+    let word = rest[..word_end].to_lowercase();
+    const WORDS: [&str; 12] = [
+        "views",
+        "view",
+        "reactions",
+        "reaction",
+        "comments",
+        "shares",
+        "plays",
+        "likes",
+        "visualizaciones",
+        "reproducciones",
+        "reacciones",
+        "comentarios",
+    ];
+    WORDS.contains(&word.as_str()).then(|| &rest[word_end..])
+}
+
 pub fn is_emoji(c: char) -> bool {
     matches!(c as u32,
         0x1F000..=0x1FAFF   // emojis, banderas, símbolos y pictogramas
@@ -656,5 +723,17 @@ mod tests {
         assert_eq!(clean_title("com1"), "com1_");
         assert_eq!(clean_title("Con mi gente"), "Con mi gente");
         assert_eq!(clean_title("COM10"), "COM10");
+
+        let facebook = "23K views · 867 reactions #EnVivo Región Piura, hoy me encuentro reunido con las autoridades provinciales y distritales electas, con el presidente";
+        let short = short_title(facebook);
+        assert!(short.starts_with("#EnVivo Región Piura"), "{short}");
+        assert!(
+            short.chars().count() <= 80 && !short.ends_with(' '),
+            "{short}"
+        );
+        assert!(short.ends_with("autoridades provinciales"), "{short}");
+        assert_eq!(short_title("Enjoy The Silence"), "Enjoy The Silence");
+        assert_eq!(short_title("1984 views of Orwell"), "1984 views of Orwell");
+        assert_eq!(short_title("2 views"), "2 views");
     }
 }
