@@ -99,18 +99,34 @@ impl Provider {
             ]
             .map(String::from)
             .to_vec(),
-            Provider::Amf => [
-                "-usage",
-                "transcoding",
-                "-quality",
-                "quality",
-                "-rc",
-                "qvbr",
-                "-qvbr_quality_level",
-                &q,
-            ]
-            .map(String::from)
-            .to_vec(),
+            // QP constante: lo aceptan todas las GPU de AMD. QVBR solo existe en
+            // las recientes y en las demás `Init()` falla con el error 5.
+            // En AV1 el QP va de 0 a 255; HEVC y AV1 no tienen QP de cuadros B.
+            Provider::Amf => {
+                let qp = match codec {
+                    Codec::Av1 => (u32::from(quality) * 5).min(255),
+                    _ => u32::from(quality),
+                }
+                .to_string();
+                let mut list: Vec<String> = [
+                    "-usage",
+                    "transcoding",
+                    "-quality",
+                    "quality",
+                    "-rc",
+                    "cqp",
+                    "-qp_i",
+                    &qp,
+                    "-qp_p",
+                    &qp,
+                ]
+                .map(String::from)
+                .to_vec();
+                if codec == Codec::H264 {
+                    list.extend(["-qp_b".to_string(), qp]);
+                }
+                list
+            }
             // Calidad constante (CQP): la que aceptan AMD e Intel con Mesa.
             // En AV1 el QP va de 0 a 255.
             Provider::Vaapi => {
@@ -469,7 +485,7 @@ fn encodes(
             "-f",
             "lavfi",
             "-i",
-            "color=c=black:s=256x256:r=1",
+            "color=c=black:s=256x256:r=25",
             "-frames:v",
             "2",
             "-an",
@@ -569,10 +585,12 @@ mod tests {
     fn each_vendor_has_its_quality_options() {
         let has = |list: Vec<String>, pair: [&str; 2]| list.windows(2).any(|p| p == pair);
         assert!(has(Provider::Nvenc.options(Codec::H264, 21), ["-cq", "21"]));
-        assert!(has(
-            Provider::Amf.options(Codec::Hevc, 24),
-            ["-qvbr_quality_level", "24"]
-        ));
+        assert!(has(Provider::Amf.options(Codec::Hevc, 24), ["-qp_p", "24"]));
+        assert!(has(Provider::Amf.options(Codec::Av1, 22), ["-qp_i", "110"]));
+        assert!(has(Provider::Amf.options(Codec::H264, 22), ["-qp_b", "22"]));
+        assert!(!Provider::Amf
+            .options(Codec::Hevc, 22)
+            .contains(&"-qp_b".to_string()));
         assert!(has(Provider::Vaapi.options(Codec::H264, 22), ["-qp", "22"]));
         assert!(has(Provider::Vaapi.options(Codec::Av1, 22), ["-qp", "110"]));
         assert!(has(
