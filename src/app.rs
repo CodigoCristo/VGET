@@ -39,8 +39,8 @@ pub enum Hit {
     Button(usize),
     /// El resto de la lista flotante (un clic ahí no la cierra).
     Popup,
-    /// El aviso de versión nueva de vget, en la esquina.
-    Update,
+    /// Botón de la ventana de versión nueva: 0 "Sí", 1 "No".
+    UpdateButton(usize),
 }
 
 /// Botones de la ventana de detalles.
@@ -141,6 +141,8 @@ pub struct App {
     pub details: Option<Details>,
     /// Versión nueva de vget en GitHub.
     pub update: crate::update::Shared,
+    /// Botón elegido en la ventana de versión nueva: 0 "Sí", 1 "No".
+    pub update_choice: usize,
 }
 
 impl App {
@@ -167,6 +169,7 @@ impl App {
             mouse: crate::settings::get().mouse,
             mouse_released: None,
             update: crate::update::start(),
+            update_choice: 0,
             settings: None,
             details: None,
         }
@@ -200,6 +203,7 @@ impl App {
             mouse: true,
             mouse_released: None,
             update: Default::default(),
+            update_choice: 0,
             settings: None,
             details: None,
         }
@@ -246,6 +250,15 @@ impl App {
             return;
         }
         let hit = self.hit_at(event.column, event.row);
+        if self.update_dialog().is_some() {
+            if let (MouseEventKind::Down(MouseButton::Left), Some(Hit::UpdateButton(index))) =
+                (event.kind, hit)
+            {
+                self.update_choice = index;
+                self.on_update_key(KeyCode::Enter);
+            }
+            return;
+        }
         if let Some(details) = self.details.as_mut() {
             match (event.kind, hit) {
                 (MouseEventKind::ScrollDown, _) => {
@@ -312,7 +325,6 @@ impl App {
                 }
                 Screen::Home => match hit {
                     Some(Hit::Input) => self.focus = Focus::Input,
-                    Some(Hit::Update) => crate::update::act(&self.update),
                     Some(Hit::Job(id)) => {
                         // Primer clic elige; el segundo abre lo descargado.
                         let again = self.focus == Focus::List && self.selected == Some(id);
@@ -380,6 +392,12 @@ impl App {
 
     /// Se llama en cada cuadro.
     pub fn tick(&mut self) {
+        // La versión nueva ya está bajada y revisada: vget se cierra para
+        // instalarla (ver main.rs) y se vuelve a abrir.
+        if matches!(self.update.get(), crate::update::State::Ready(_)) {
+            self.quit = true;
+            return;
+        }
         if let Some(answer) = self.probe.as_ref().and_then(Probe::poll) {
             self.probe = None;
             match answer {
@@ -564,12 +582,45 @@ impl App {
         }
     }
 
-    /// Hay algo que hacer con U: descargar la versión nueva o abrir su carpeta.
-    fn update_waiting(&self) -> bool {
-        matches!(
-            crate::update::get(&self.update),
-            crate::update::State::Available(_) | crate::update::State::Saved { .. }
-        )
+    /// La ventana de versión nueva, si va encima ahora. Pregunta solo al inicio
+    /// o en la pantalla principal, y nunca con descargas en curso (se cortarían).
+    pub fn update_dialog(&self) -> Option<crate::update::State> {
+        use crate::update::State;
+        let state = self.update.get();
+        match state {
+            State::Available(_) => {
+                let calm = matches!(self.screen, Screen::Home | Screen::Updating(_))
+                    && self.details.is_none()
+                    && !self.jobs().iter().any(|j| j.state.active());
+                calm.then_some(state)
+            }
+            State::Downloading { .. } | State::Failed { .. } => Some(state),
+            _ => None,
+        }
+    }
+
+    fn on_update_key(&mut self, code: KeyCode) {
+        use crate::update::State;
+        match self.update.get() {
+            State::Available(_) => match code {
+                KeyCode::Left
+                | KeyCode::Right
+                | KeyCode::Tab
+                | KeyCode::BackTab
+                | KeyCode::Char('h')
+                | KeyCode::Char('l') => self.update_choice = 1 - self.update_choice.min(1),
+                KeyCode::Char('s' | 'S' | 'y' | 'Y') => self.update.accept(),
+                KeyCode::Char('n' | 'N') | KeyCode::Esc => self.update.decline(),
+                KeyCode::Enter if self.update_choice == 0 => self.update.accept(),
+                KeyCode::Enter => self.update.decline(),
+                _ => {}
+            },
+            State::Downloading { .. } if code == KeyCode::Esc => self.update.decline(),
+            State::Failed { .. } if matches!(code, KeyCode::Enter | KeyCode::Esc) => {
+                self.update.set(State::Declined)
+            }
+            _ => {}
+        }
     }
 
     pub fn shutdown(&self) {
@@ -586,6 +637,10 @@ impl App {
         }
         let confirming = std::mem::take(&mut self.confirm_quit);
 
+        if self.update_dialog().is_some() {
+            self.on_update_key(key.code);
+            return;
+        }
         if self.details.is_some() && self.screen == Screen::Home {
             self.on_details_key(key, ctrl);
             return;
@@ -666,12 +721,6 @@ impl App {
             KeyCode::Char('s') | KeyCode::Char('S') if self.input.is_empty() && !ctrl => {
                 self.status = None;
                 self.open_settings();
-            }
-            // Igual con U: descargar la versión nueva de vget, si hay aviso.
-            KeyCode::Char('u') | KeyCode::Char('U')
-                if self.input.is_empty() && !ctrl && self.update_waiting() =>
-            {
-                crate::update::act(&self.update);
             }
             KeyCode::Enter => self.search(),
             _ => {

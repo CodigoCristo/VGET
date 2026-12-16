@@ -388,7 +388,10 @@ mod tests {
         assert!(lc.editable_audio());
         assert!(!stream(1, Kind::Audio, "opus").editable_audio());
         let (args, reencoded) = conversion_args("mov", &[stream(0, Kind::Video, "h264"), he]);
-        assert_eq!(args.join(" "), "-map 0:0 -c:0 copy -map 0:1 -c:1 aac -b:1 192k");
+        assert_eq!(
+            args.join(" "),
+            "-map 0:0 -c:0 copy -map 0:1 -c:1 aac -b:1 192k"
+        );
         assert_eq!(reencoded, ["AAC"]);
         let (_, reencoded) = conversion_args("mov", &[lc]);
         assert!(reencoded.is_empty());

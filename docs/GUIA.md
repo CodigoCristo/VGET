@@ -182,10 +182,15 @@ la carpeta de `VGET_CONFIG_DIR`:
   (`--impersonate`), región (`--xff`), versión de IP, tiempo de espera, pausa
   entre peticiones, descargar por partes, reintentos de página y conexiones
   con servidores antiguos. Se usan al analizar y al descargar.
-- **Versión de vget**: al abrir, vget mira en GitHub si hay una nueva. Si la
-  hay, lo dice abajo a la izquierda; U (con el campo vacío) o un clic baja el
-  archivo de tu sistema a Descargas, revisado con su SHA-256. Sin archivo para
-  tu sistema, abre la página de la versión.
+- **Versión de vget**: al abrir, vget mira en GitHub si hay una nueva y pregunta
+  "Sí / No" (←→ y Enter, S o N, o con el mouse). Con Sí baja el archivo de tu
+  sistema, revisa su SHA-256, reemplaza el ejecutable y se vuelve a abrir; Esc
+  cancela la descarga. En Linux y macOS el reemplazo es un `rename` atómico
+  (con `sudo` si la carpeta es del sistema) y se abre con `exec` en la misma
+  terminal. En Windows el `.exe` viejo se aparta (se borra en el próximo
+  arranque), el nuevo toma su lugar y se abre en la misma consola. No pregunta
+  con descargas en curso. Sin archivo para tu sistema, abre la página de la
+  versión.
 - **Motor de descarga**: versión y ruta de yt-dlp, FFmpeg/FFprobe y Deno,
   botones para buscar actualizaciones y abrir la carpeta, y programas propios
   (FFprobe se toma de la carpeta del FFmpeg propio).

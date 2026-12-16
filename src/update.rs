@@ -1,14 +1,28 @@
-//! Avisa si hay una versión nueva de vget en GitHub y baja la de esta
-//! plataforma (con su SHA-256 revisado) a la carpeta de Descargas.
+//! Actualiza vget solo: al abrir revisa GitHub y, si hay una versión nueva,
+//! pregunta. Con "Sí" baja el archivo de esta plataforma, revisa su SHA-256,
+//! reemplaza el ejecutable y lo vuelve a abrir.
+//!
+//! - Linux y macOS: el nuevo se escribe junto al actual y lo reemplaza con un
+//!   `rename` atómico (el programa abierto sigue con el viejo hasta salir);
+//!   luego `exec` abre el nuevo en la misma terminal. Si la carpeta es del
+//!   sistema (`/usr/local/bin`), se instala con `sudo` fuera de la interfaz.
+//! - Windows: un .exe abierto no se puede borrar pero sí renombrar. El viejo se
+//!   aparta (`.vget.exe.old-…`, se borra en el próximo arranque), el nuevo toma
+//!   su lugar y se abre en la misma consola; este espera a que termine.
 
 use crate::i18n::{tf, tr};
 use sha2::{Digest, Sha256};
+use std::fs;
 use std::io::{Read, Write};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::thread;
 
 const LATEST: &str = "https://api.github.com/repos/CodigoCristo/VGET/releases/latest";
+
+/// Lo más que puede pesar el ejecutable bajado: evita llenar el disco.
+const MAX_BYTES: u64 = 200 * 1024 * 1024;
 
 /// El archivo de cada plataforma en las versiones de GitHub (ver build.yml).
 fn asset_name() -> Option<&'static str> {
@@ -20,6 +34,17 @@ fn asset_name() -> Option<&'static str> {
         ("macos", _) => "vget-macos-universal.tar.gz",
         _ => return None,
     })
+}
+
+/// La versión de este ejecutable. En pruebas (compilación de desarrollo) se
+/// puede fingir otra con `VGET_PRETEND_VERSION`.
+pub fn current() -> String {
+    if cfg!(debug_assertions) {
+        if let Ok(version) = std::env::var("VGET_PRETEND_VERSION") {
+            return version;
+        }
+    }
+    env!("CARGO_PKG_VERSION").to_string()
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -38,47 +63,105 @@ pub struct Asset {
     pub sha256: Option<String>,
 }
 
+/// El ejecutable nuevo, listo para ponerlo en lugar del actual.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Ready {
+    pub version: String,
+    pub staged: PathBuf,
+    pub target: PathBuf,
+    /// La carpeta del ejecutable no es del usuario: hace falta `sudo`.
+    pub elevated: bool,
+}
+
 #[derive(Clone, Debug, Default, PartialEq)]
 pub enum State {
-    /// Revisando, o ya al día.
+    /// Revisando, al día o sin internet.
     #[default]
     Quiet,
+    /// Hay una nueva: se pregunta.
     Available(Release),
+    /// Dijo que no (hasta la próxima vez que abra vget).
+    Declined,
     Downloading {
         version: String,
         percent: Option<u8>,
     },
-    /// Se guardó aquí.
-    Saved {
+    /// Bajado y revisado: vget se cierra para instalarlo.
+    Ready(Ready),
+    Failed {
         version: String,
-        path: PathBuf,
+        error: String,
     },
-    Failed(String),
 }
 
-pub type Shared = Arc<Mutex<State>>;
+#[derive(Clone, Default)]
+pub struct Shared {
+    state: Arc<Mutex<State>>,
+    cancel: Arc<AtomicBool>,
+}
 
-/// Revisa en segundo plano; sin internet o sin respuesta, no avisa nada.
+/// Revisa en segundo plano; sin internet o sin respuesta, no dice nada.
 pub fn start() -> Shared {
+    remove_leftovers();
     let shared = Shared::default();
-    let slot = Arc::clone(&shared);
+    let slot = shared.clone();
     thread::spawn(move || {
         if let Some(release) = latest() {
-            if newer(&release.version, env!("CARGO_PKG_VERSION")) {
-                set(&slot, State::Available(release));
+            if newer(&release.version, &current()) {
+                slot.set(State::Available(release));
             }
         }
     });
     shared
 }
 
-pub fn get(shared: &Shared) -> State {
-    shared.lock().map(|s| s.clone()).unwrap_or_default()
-}
+impl Shared {
+    pub fn get(&self) -> State {
+        self.state.lock().map(|s| s.clone()).unwrap_or_default()
+    }
 
-fn set(shared: &Shared, state: State) {
-    if let Ok(mut slot) = shared.lock() {
-        *slot = state;
+    pub fn set(&self, state: State) {
+        if let Ok(mut slot) = self.state.lock() {
+            *slot = state;
+        }
+    }
+
+    /// "Sí": baja e instala en segundo plano. Sin archivo para esta
+    /// plataforma, abre la página de la versión.
+    pub fn accept(&self) {
+        let State::Available(release) = self.get() else {
+            return;
+        };
+        let Some(asset) = release.asset.clone() else {
+            let _ = crate::process::open_url(&release.page);
+            self.set(State::Declined);
+            return;
+        };
+        self.cancel.store(false, Ordering::Relaxed);
+        self.set(State::Downloading {
+            version: release.version.clone(),
+            percent: None,
+        });
+        let slot = self.clone();
+        thread::spawn(move || {
+            let state = match prepare(&slot, &release.version, &asset) {
+                Ok(ready) => State::Ready(ready),
+                Err(_) if slot.cancel.load(Ordering::Relaxed) => State::Declined,
+                Err(error) => State::Failed {
+                    version: release.version,
+                    error,
+                },
+            };
+            slot.set(state);
+        });
+    }
+
+    /// "No", o Esc mientras baja.
+    pub fn decline(&self) {
+        self.cancel.store(true, Ordering::Relaxed);
+        if !matches!(self.get(), State::Downloading { .. }) {
+            self.set(State::Declined);
+        }
     }
 }
 
@@ -137,45 +220,68 @@ fn newer(candidate: &str, current: &str) -> bool {
     parts(candidate) > parts(current)
 }
 
-/// Baja la versión nueva en segundo plano. Sin archivo para esta plataforma,
-/// abre la página de la versión.
-pub fn download(shared: &Shared) {
-    let State::Available(release) = get(shared) else {
-        return;
-    };
-    let Some(asset) = release.asset.clone() else {
-        let _ = crate::process::open_url(&release.page);
-        return;
-    };
-    set(
-        shared,
-        State::Downloading {
-            version: release.version.clone(),
-            percent: None,
-        },
-    );
-    let slot = Arc::clone(shared);
-    thread::spawn(move || {
-        let state = match fetch(&slot, &release.version, &asset) {
-            Ok(path) => State::Saved {
-                version: release.version,
-                path,
-            },
-            Err(error) => State::Failed(error),
-        };
-        set(&slot, state);
-    });
+/// Este ejecutable, sin enlaces simbólicos (se reemplaza el archivo real).
+fn this_exe() -> Result<PathBuf, String> {
+    let exe = std::env::current_exe().map_err(|e| e.to_string())?;
+    Ok(fs::canonicalize(&exe).unwrap_or(exe))
 }
 
-fn fetch(shared: &Shared, version: &str, asset: &Asset) -> Result<PathBuf, String> {
-    let folder = dirs::download_dir()
-        .or_else(dirs::home_dir)
-        .ok_or(tr("No se encontró la carpeta de Descargas"))?;
-    // vget-windows-x64.exe → vget-0.5.0-windows-x64.exe
-    let name = asset.name.replacen("vget-", &format!("vget-{version}-"), 1);
-    let path = folder.join(name);
-    let part = path.with_extension("part");
+/// Carpeta de trabajo: junto al ejecutable si se puede escribir ahí (así el
+/// reemplazo es un `rename` en el mismo disco); si no, la temporal.
+fn staging(target: &Path) -> (PathBuf, bool) {
+    let stamp = std::process::id();
+    if let Some(dir) = target.parent() {
+        let here = dir.join(format!(".vget-update-{stamp}"));
+        if fs::create_dir_all(&here).is_ok() {
+            return (here, false);
+        }
+    }
+    let temp = std::env::temp_dir().join(format!("vget-update-{stamp}"));
+    let _ = fs::create_dir_all(&temp);
+    (temp, true)
+}
 
+/// Baja, revisa y deja el ejecutable nuevo listo para ponerlo.
+fn prepare(shared: &Shared, version: &str, asset: &Asset) -> Result<Ready, String> {
+    let target = this_exe()?;
+    let (dir, elevated) = staging(&target);
+    if elevated && cfg!(windows) {
+        let _ = fs::remove_dir_all(&dir);
+        return Err(tf!(
+            "No se puede escribir en {0}. Mueve vget a una carpeta tuya y vuelve a intentarlo.",
+            0 = target.parent().unwrap_or(&target).display()
+        ));
+    }
+    let result = (|| {
+        let download = dir.join(&asset.name);
+        fetch(shared, version, asset, &download)?;
+        let staged = dir.join(crate::tools::executable_name("vget-new"));
+        if asset.name.ends_with(".tar.gz") {
+            extract(&download, &staged)?;
+            let _ = fs::remove_file(&download);
+        } else {
+            fs::rename(&download, &staged).map_err(|e| e.to_string())?;
+        }
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            fs::set_permissions(&staged, fs::Permissions::from_mode(0o755))
+                .map_err(|e| e.to_string())?;
+        }
+        Ok(Ready {
+            version: version.to_string(),
+            staged,
+            target: target.clone(),
+            elevated,
+        })
+    })();
+    if result.is_err() {
+        let _ = fs::remove_dir_all(&dir);
+    }
+    result
+}
+
+fn fetch(shared: &Shared, version: &str, asset: &Asset, path: &Path) -> Result<(), String> {
     let mut response = agent()
         .get(&asset.url)
         .call()
@@ -185,87 +291,167 @@ fn fetch(shared: &Shared, version: &str, asset: &Asset) -> Result<PathBuf, Strin
         .get("content-length")
         .and_then(|v| v.to_str().ok())
         .and_then(|v| v.parse().ok());
-    let mut reader = response.body_mut().with_config().limit(u64::MAX).reader();
-    let mut file = std::fs::File::create(&part).map_err(|e| e.to_string())?;
+    let mut reader = response.body_mut().with_config().limit(MAX_BYTES).reader();
+    let mut file = fs::File::create(path).map_err(|e| e.to_string())?;
     let mut hasher = Sha256::new();
     let mut buffer = vec![0_u8; 64 * 1024];
     let mut done = 0_u64;
-    let result = loop {
+    loop {
+        if shared.cancel.load(Ordering::Relaxed) {
+            return Err(tr("Cancelado").into());
+        }
         let read = match reader.read(&mut buffer) {
-            Ok(0) => break Ok(()),
+            Ok(0) => break,
             Ok(read) => read,
             Err(e) if e.kind() == std::io::ErrorKind::Interrupted => continue,
-            Err(e) => break Err(tf!("Se cortó la descarga: {e}", e = e)),
+            Err(e) => return Err(tf!("Se cortó la descarga: {e}", e = e)),
         };
         hasher.update(&buffer[..read]);
-        if let Err(e) = file.write_all(&buffer[..read]) {
-            break Err(e.to_string());
-        }
+        file.write_all(&buffer[..read]).map_err(|e| e.to_string())?;
         done += read as u64;
         if let Some(total) = total.filter(|t| *t > 0) {
-            set(
-                shared,
-                State::Downloading {
-                    version: version.into(),
-                    percent: Some((done * 100 / total).min(100) as u8),
-                },
-            );
+            shared.set(State::Downloading {
+                version: version.into(),
+                percent: Some((done * 100 / total).min(100) as u8),
+            });
         }
-    };
-    drop(file);
+    }
+    file.sync_all().map_err(|e| e.to_string())?;
     let actual: String = hasher
         .finalize()
         .iter()
         .map(|b| format!("{b:02x}"))
         .collect();
-    let result = result.and_then(|()| match &asset.sha256 {
+    match &asset.sha256 {
         Some(expected) if *expected != actual => {
-            Err(tr("El archivo llegó dañado (el SHA-256 no coincide). No se guardó.").into())
+            Err(tr("El archivo llegó dañado (el SHA-256 no coincide). No se instaló nada.").into())
         }
         _ => Ok(()),
-    });
-    if let Err(error) = result {
-        let _ = std::fs::remove_file(&part);
-        return Err(error);
     }
-    std::fs::rename(&part, &path).map_err(|e| e.to_string())?;
-    Ok(path)
 }
 
-/// Lo que se ve en la esquina, junto al número de versión.
-pub fn notice(state: &State) -> Option<String> {
-    Some(match state {
-        State::Quiet => return None,
-        State::Available(release) => tf!(
-            "Nueva versión v{version}: pulsa U para descargarla",
-            version = release.version
-        ),
-        State::Downloading {
-            version,
-            percent: Some(p),
-        } => tf!("Descargando v{version}… {p} %", version = version, p = p),
-        State::Downloading { version, .. } => {
-            tf!("Descargando v{version}…", version = version)
+/// Saca el ejecutable `vget` del .tar.gz; las rutas del archivo nunca deciden
+/// dónde se escribe.
+fn extract(archive: &Path, destination: &Path) -> Result<(), String> {
+    let file = fs::File::open(archive).map_err(|e| e.to_string())?;
+    let mut tar = tar::Archive::new(flate2::read::GzDecoder::new(file));
+    for entry in tar.entries().map_err(|e| e.to_string())? {
+        let mut entry = entry.map_err(|e| e.to_string())?;
+        let name = entry
+            .path()
+            .ok()
+            .and_then(|p| p.file_name().map(|n| n.to_string_lossy().into_owned()));
+        if name.as_deref() == Some("vget") && entry.header().entry_type().is_file() {
+            let mut out = fs::File::create(destination).map_err(|e| e.to_string())?;
+            std::io::copy(&mut (&mut entry).take(MAX_BYTES), &mut out)
+                .map_err(|e| e.to_string())?;
+            return Ok(());
         }
-        State::Saved { version, path } => tf!(
-            "v{version} guardada en {path}. Pulsa U para abrir la carpeta",
-            version = version,
-            path = crate::form::home_short(path)
-        ),
-        State::Failed(error) => tf!("No se pudo bajar la versión nueva: {error}", error = error),
-    })
+    }
+    Err(tr("El archivo de la versión nueva no trae vget").into())
 }
 
-/// U en la pantalla de inicio.
-pub fn act(shared: &Shared) {
-    match get(shared) {
-        State::Available(_) => download(shared),
-        State::Saved { path, .. } => {
-            if let Some(folder) = path.parent() {
-                let _ = crate::process::open(folder);
-            }
+/// Ya fuera de la interfaz: pone el nuevo en lugar del viejo y lo abre. Solo
+/// vuelve si algo falló (y entonces sigue el viejo, intacto).
+pub fn install_and_restart(ready: &Ready) -> Result<(), String> {
+    let dir = ready.staged.parent().map(Path::to_path_buf);
+    let result = install(ready);
+    if let Some(dir) = &dir {
+        let _ = fs::remove_dir_all(dir);
+    }
+    result?;
+    println!(
+        "{}",
+        tf!("vget se actualizó a v{0}. Abriendo…", 0 = ready.version)
+    );
+    restart(&ready.target)
+}
+
+#[cfg(unix)]
+fn install(ready: &Ready) -> Result<(), String> {
+    if !ready.elevated {
+        return fs::rename(&ready.staged, &ready.target).map_err(|e| e.to_string());
+    }
+    println!(
+        "{}",
+        tf!(
+            "Para instalar vget v{0} en {1} hace falta permiso de administrador.",
+            0 = ready.version,
+            1 = ready.target.parent().unwrap_or(&ready.target).display()
+        )
+    );
+    let status = std::process::Command::new("sudo")
+        .args(["install", "-m", "755"])
+        .arg(&ready.staged)
+        .arg(&ready.target)
+        .status()
+        .map_err(|e| tf!("No se pudo usar sudo: {e}", e = e))?;
+    if status.success() {
+        Ok(())
+    } else {
+        Err(tr("No se instaló: sudo no dio permiso.").into())
+    }
+}
+
+#[cfg(windows)]
+fn install(ready: &Ready) -> Result<(), String> {
+    let name = ready
+        .target
+        .file_name()
+        .map(|n| n.to_string_lossy().into_owned())
+        .unwrap_or_else(|| "vget.exe".into());
+    let stamp = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_millis())
+        .unwrap_or_default();
+    let old = ready.target.with_file_name(format!(".{name}.old-{stamp}"));
+    fs::rename(&ready.target, &old).map_err(|e| e.to_string())?;
+    if let Err(error) = fs::rename(&ready.staged, &ready.target) {
+        // Vuelve el anterior.
+        let _ = fs::rename(&old, &ready.target);
+        return Err(error.to_string());
+    }
+    Ok(())
+}
+
+#[cfg(unix)]
+fn restart(exe: &Path) -> Result<(), String> {
+    use std::os::unix::process::CommandExt;
+    // `exec` solo vuelve si falló.
+    let error = std::process::Command::new(exe)
+        .args(std::env::args_os().skip(1))
+        .exec();
+    Err(error.to_string())
+}
+
+#[cfg(windows)]
+fn restart(exe: &Path) -> Result<(), String> {
+    let status = std::process::Command::new(exe)
+        .args(std::env::args_os().skip(1))
+        .status()
+        .map_err(|e| e.to_string())?;
+    std::process::exit(status.code().unwrap_or(0));
+}
+
+/// Restos de una actualización anterior: el .exe viejo que Windows no dejó
+/// borrar y carpetas de trabajo de una descarga cortada.
+fn remove_leftovers() {
+    let Some(dir) = this_exe()
+        .ok()
+        .and_then(|e| e.parent().map(Path::to_path_buf))
+    else {
+        return;
+    };
+    let Ok(entries) = fs::read_dir(&dir) else {
+        return;
+    };
+    for entry in entries.flatten() {
+        let name = entry.file_name().to_string_lossy().into_owned();
+        if name.starts_with(".vget-update-") {
+            let _ = fs::remove_dir_all(entry.path());
+        } else if name.starts_with(".vget") && name.contains(".old-") {
+            let _ = fs::remove_file(entry.path());
         }
-        _ => {}
     }
 }
 
@@ -294,7 +480,6 @@ mod tests {
         assert_eq!(asset.sha256.as_deref(), Some("abc"));
         let windows = parse(text, Some("vget-windows-x64.exe")).unwrap();
         assert_eq!(windows.asset.unwrap().sha256, None);
-        // macOS en pausa: sin archivo, se abre la página.
         assert_eq!(
             parse(text, Some("vget-macos-universal.tar.gz"))
                 .unwrap()
@@ -306,5 +491,31 @@ mod tests {
     #[test]
     fn every_platform_has_a_file() {
         assert!(asset_name().is_some());
+    }
+
+    #[test]
+    fn takes_only_vget_from_the_archive() {
+        let dir = std::env::temp_dir().join(format!("vget-prueba-tar-{}", std::process::id()));
+        fs::create_dir_all(&dir).unwrap();
+        let archive = dir.join("a.tar.gz");
+        {
+            let gz = flate2::write::GzEncoder::new(
+                fs::File::create(&archive).unwrap(),
+                flate2::Compression::fast(),
+            );
+            let mut tar = tar::Builder::new(gz);
+            for (name, data) in [("otra/carpeta/otro", &b"no"[..]), ("vget", &b"nuevo"[..])] {
+                let mut header = tar::Header::new_gnu();
+                header.set_size(data.len() as u64);
+                header.set_mode(0o755);
+                header.set_cksum();
+                tar.append_data(&mut header, name, data).unwrap();
+            }
+            tar.into_inner().unwrap().finish().unwrap();
+        }
+        let out = dir.join("vget-new");
+        extract(&archive, &out).unwrap();
+        assert_eq!(fs::read(&out).unwrap(), b"nuevo");
+        let _ = fs::remove_dir_all(&dir);
     }
 }

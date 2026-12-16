@@ -1,6 +1,6 @@
 [package]
 name = "vget"
-version = "0.5.1"
+version = "0.5.2"
 edition = "2021"
 rust-version = "1.88"
 license = "MIT"
@@ -10,6 +10,8 @@ repository = "https://github.com/CodigoCristo/VGET"
 arboard = { version = "3.7.0", default-features = false, features = ["wayland-data-control"] }
 chrono = { version = "0.4.46", default-features = false, features = ["clock"] }
 dirs = "7.0.0"
+# Para sacar vget del .tar.gz de una versión nueva
+flate2 = "1"
 liblzma = { version = "0.4.9", features = ["static"] }
 # Incluye crossterm como ratatui::crossterm
 ratatui = "0.30"

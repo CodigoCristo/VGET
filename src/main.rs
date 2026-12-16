@@ -71,6 +71,13 @@ fn main() -> io::Result<()> {
         }
     }
     ratatui::restore();
+    // Se cerró para instalar una versión nueva: se pone y se abre. Solo vuelve
+    // si algo falló, y entonces sigue el ejecutable de antes.
+    if let update::State::Ready(ready) = app.update.get() {
+        if let Err(error) = update::install_and_restart(&ready) {
+            eprintln!("{}", tf!("No se pudo actualizar vget: {e}", e = error));
+        }
+    }
     result
 }
 

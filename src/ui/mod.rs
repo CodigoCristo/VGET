@@ -68,6 +68,9 @@ pub fn draw(frame: &mut Frame, app: &App, t: f64) {
             }
         }
     }
+    if let Some(state) = app.update_dialog() {
+        draw_update_dialog(frame, app, &state);
+    }
     if glyphs::classic_console() {
         glyphs::simplify(frame.buffer_mut());
     }
@@ -234,7 +237,7 @@ fn draw_home(frame: &mut Frame, area: Rect, app: &App, rows: &[&str], t: f64) {
         let wave_y = area.bottom() - wave_h;
         draw_wave(frame, centered(area, wave_w, wave_y, wave_h), t * speed);
     }
-    draw_version(frame, area, app);
+    draw_version(frame, area);
 }
 
 /// Rectángulo centrado horizontalmente y recortado para no salirse de la pantalla.
@@ -679,33 +682,124 @@ pub(crate) fn wrap(text: &str, width: usize, max_lines: usize) -> Vec<String> {
 }
 
 /// "v0.2.0" en la esquina de abajo a la izquierda, si la onda no llega ahí.
-fn draw_version(frame: &mut Frame, area: Rect, app: &App) {
-    const VERSION: &str = concat!("v", env!("CARGO_PKG_VERSION"));
-    let width = VERSION.len() as u16;
-    if area.height < 12 {
-        return;
-    }
-    // Versión nueva en GitHub: el aviso va en la esquina, sobre la onda.
-    if let Some(notice) = crate::update::notice(&crate::update::get(&app.update)) {
-        let room = (area.width as usize).saturating_sub(VERSION.len() + 4);
-        let notice = ellipsis(&notice, room);
-        let wide =
-            (VERSION.len() + 2 + unicode_width::UnicodeWidthStr::width(notice.as_str())) as u16;
-        let corner = Rect::new(area.x + 1, area.bottom() - 1, wide, 1);
-        let line = Line::from(vec![
-            VERSION.fg(gray(90)),
-            Span::raw("  "),
-            Span::from(notice).fg(WHITE).bold(),
-        ]);
-        frame.render_widget(Paragraph::new(line), corner);
-        app.hits
-            .borrow_mut()
-            .push((corner, crate::app::Hit::Update));
-        return;
-    }
-    if area.width >= INPUT_W + 2 * (width + 2) {
+fn draw_version(frame: &mut Frame, area: Rect) {
+    let version = format!("v{}", crate::update::current());
+    let width = version.len() as u16;
+    if area.height >= 12 && area.width >= INPUT_W + 2 * (width + 2) {
         let corner = Rect::new(area.x + 1, area.bottom() - 1, width, 1);
-        frame.render_widget(Paragraph::new(VERSION.fg(gray(90))), corner);
+        frame.render_widget(Paragraph::new(version.fg(gray(90))), corner);
+    }
+}
+
+/// La ventana de versión nueva: pregunta, progreso o error.
+fn draw_update_dialog(frame: &mut Frame, app: &App, state: &crate::update::State) {
+    use crate::update::State;
+    use ratatui::widgets::Clear;
+    let screen = frame.area();
+    let width = screen.width.saturating_sub(4).min(64);
+    let height = 9.min(screen.height);
+    let area = Rect::new(
+        screen.x + (screen.width - width) / 2,
+        screen.y + screen.height.saturating_sub(height) / 2,
+        width,
+        height,
+    );
+    dim(frame);
+    frame.render_widget(Clear, area);
+    frame.buffer_mut().set_style(area, Style::new().bg(BG));
+    let (title, hint) = match state {
+        State::Available(_) => (
+            tr("Versión nueva de vget"),
+            tr(" ←→ elegir · Enter aceptar "),
+        ),
+        State::Downloading { .. } => (tr("Actualizando vget"), tr(" Esc cancelar ")),
+        _ => (tr("No se pudo actualizar"), tr(" Enter cerrar ")),
+    };
+    let block = Block::bordered()
+        .border_type(BorderType::Rounded)
+        .border_style(Style::new().fg(gray(150)))
+        .title(Line::from(format!(" {title} ").fg(WHITE).bold()))
+        .title_bottom(Line::from(hint.fg(MUTED)).centered());
+    let inner = block.inner(area);
+    frame.render_widget(block, area);
+    let room = usize::from(inner.width.saturating_sub(4));
+    let row = |n: u16| Rect::new(inner.x + 2, inner.y + n, inner.width.saturating_sub(4), 1);
+    match state {
+        State::Available(release) => {
+            let lines = [
+                Line::from(vec![
+                    tr("Hay una versión nueva: ").fg(TEXT),
+                    format!("v{}", release.version).fg(WHITE).bold(),
+                    format!(
+                        "  ({})",
+                        tf!("tienes la v{0}", 0 = crate::update::current())
+                    )
+                    .fg(MUTED),
+                ]),
+                Line::from(
+                    ellipsis(
+                        tr("¿Actualizar ahora? vget se cierra y vuelve a abrirse solo."),
+                        room,
+                    )
+                    .fg(TEXT),
+                ),
+            ];
+            for (n, line) in lines.into_iter().enumerate() {
+                frame.render_widget(Paragraph::new(line), row(n as u16 + 1));
+            }
+            let labels = [tr("Sí"), tr("No")];
+            let texts: Vec<String> = labels.iter().map(|l| format!("[ {l} ]")).collect();
+            let total: u16 = texts.iter().map(|t| t.chars().count() as u16).sum::<u16>() + 4;
+            let mut x = inner.x + inner.width.saturating_sub(total) / 2;
+            let y = inner.y + 4;
+            for (i, text) in texts.into_iter().enumerate() {
+                let len = text.chars().count() as u16;
+                let rect = Rect::new(x, y, len, 1).intersection(inner);
+                let span = if i == app.update_choice.min(1) {
+                    text.fg(WHITE).bg(gray(45)).bold()
+                } else {
+                    text.fg(TEXT)
+                };
+                frame.render_widget(Paragraph::new(Line::from(span)), rect);
+                app.hit(rect, crate::app::Hit::UpdateButton(i));
+                x += len + 4;
+            }
+        }
+        State::Downloading { version, percent } => {
+            let text = match percent {
+                Some(p) => tf!("Descargando v{version}… {p} %", version = version, p = p),
+                None => tf!("Descargando v{version}…", version = version),
+            };
+            frame.render_widget(Paragraph::new(text.fg(WHITE).bold()), row(1));
+            let bar_w = usize::from(inner.width.saturating_sub(4));
+            let filled = bar_w * usize::from(percent.unwrap_or(0)) / 100;
+            let bar = Line::from(vec![
+                "━".repeat(filled).fg(WHITE),
+                "━".repeat(bar_w - filled).fg(gray(60)),
+            ]);
+            frame.render_widget(Paragraph::new(bar), row(3));
+            frame.render_widget(
+                Paragraph::new(tr("Se revisa su SHA-256 antes de instalarla.").fg(MUTED)),
+                row(5),
+            );
+        }
+        State::Failed { version, error } => {
+            frame.render_widget(
+                Paragraph::new(
+                    tf!(
+                        "vget v{0} no se instaló; sigues con esta versión.",
+                        0 = version
+                    )
+                    .fg(WHITE)
+                    .bold(),
+                ),
+                row(1),
+            );
+            for (n, line) in wrap(error, room, 3).into_iter().enumerate() {
+                frame.render_widget(Paragraph::new(line.fg(TEXT)), row(n as u16 + 3));
+            }
+        }
+        _ => {}
     }
 }
 
@@ -850,21 +944,27 @@ mod tests {
     }
 
     #[test]
-    fn new_version_notice_in_the_corner() {
+    fn new_version_asks_yes_or_no() {
         use crate::update::{Release, State};
         let mut app = App::for_tests();
         app.screen = Screen::Home;
-        *app.update.lock().unwrap() = State::Available(Release {
+        app.update.set(State::Available(Release {
             version: "9.9.9".into(),
             page: String::new(),
             asset: None,
+        }));
+        let screen = render(&app, 100, 30);
+        println!("{screen}");
+        assert!(screen.contains("Hay una versión nueva: v9.9.9"));
+        assert!(screen.contains("[ Sí ]") && screen.contains("[ No ]"));
+        app.update.set(State::Downloading {
+            version: "9.9.9".into(),
+            percent: Some(40),
         });
         let screen = render(&app, 100, 30);
         println!("{screen}");
-        let last = screen.lines().last().unwrap();
-        assert!(last.contains("v9.9.9: pulsa U para descargarla"), "{last}");
-        let narrow = render(&app, 50, 20);
-        assert!(narrow.lines().last().unwrap().contains('…'));
+        assert!(screen.contains("Descargando v9.9.9… 40 %"));
+        assert!(render(&app, 40, 12).contains("Descargando"));
     }
 
     /// El crédito va bajo el logo y ninguna fila se corta, en cualquier idioma.

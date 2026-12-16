@@ -31,7 +31,8 @@ hecha con Rust y [Ratatui](https://ratatui.rs).
 - **Tu sesión, sola:** si un sitio pide iniciar sesión, vget la toma de tu
   navegador (Chrome, Firefox, Edge, Brave, Safari…) con
   [rookie](https://github.com/thewh1teagle/rookie), solo para ese sitio.
-- **Avisa de versiones nuevas** y baja la de tu sistema con su SHA-256 revisado.
+- **Se actualiza solo:** si hay una versión nueva pregunta al abrir y, con
+  **Sí**, la baja, la verifica, la instala y se vuelve a abrir.
 - **Fotos de TikTok e Instagram:** todas las de la publicación, en el mayor tamaño
   que da el sitio. En TikTok, también con su música.
 - **Conversión a H.264, H.265 o AV1** con el procesador o con la GPU.
@@ -82,9 +83,15 @@ guarde la sesión.
 
 ### Versiones nuevas
 
-Al abrir, VGET revisa si hay una versión nueva en GitHub y lo avisa abajo a la
-izquierda. Pulsa **U** y baja el archivo de tu sistema a Descargas, con su
-SHA-256 revisado.
+Al abrir, VGET revisa si hay una versión nueva en GitHub y pregunta si quieres
+actualizar. Con **Sí** baja el archivo de tu sistema, revisa su SHA-256, pone el
+ejecutable nuevo en lugar del viejo y se vuelve a abrir solo. Si algo falla,
+sigues con la versión que tenías.
+
+- **Linux y macOS:** si VGET está en una carpeta del sistema, como
+  `/usr/local/bin`, pide tu contraseña con `sudo` para instalarse.
+- **Windows:** el `.exe` se reemplaza en su misma carpeta. Si está en una
+  carpeta protegida, como Archivos de programa, muévelo a una tuya.
 
 ## Instalar
 
