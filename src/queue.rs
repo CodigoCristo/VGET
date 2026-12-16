@@ -713,6 +713,22 @@ fn convert_file(
         if let Some(rate) = &rate {
             command.args(["-fps_mode:v:0", "cfr", "-r:v:0", rate]);
         }
+        // El audio se copia si los editores lo abren tal cual. HE-AAC (Facebook),
+        // Opus (YouTube) y los demás pasan a AAC normal: en DaVinci Resolve el
+        // HE-AAC suena lento y el Opus no siempre se importa.
+        let audio = probed
+            .iter()
+            .flat_map(|(streams, _)| streams)
+            .filter(|s| s.kind == container::Kind::Audio);
+        for (n, stream) in audio.enumerate() {
+            if !stream.editable_audio() {
+                command
+                    .arg(format!("-c:a:{n}"))
+                    .arg("aac")
+                    .arg(format!("-b:a:{n}"))
+                    .arg("192k");
+            }
+        }
         if convert_to.ext == "mp4" {
             // El índice al inicio: WhatsApp y los navegadores lo reproducen sin descargarlo entero.
             command.args(["-movflags", "+faststart"]);

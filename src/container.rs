@@ -38,6 +38,24 @@ pub struct Stream {
     /// Fotogramas por segundo: el nominal (`r_frame_rate`) y el promedio real.
     pub rate: Option<String>,
     pub avg_rate: Option<String>,
+    /// Perfil del códec: "LC" o "HE-AAC" en AAC.
+    pub profile: Option<String>,
+}
+
+impl Stream {
+    /// Audio que abren los editores (DaVinci Resolve, Premiere) y WhatsApp tal
+    /// cual. HE-AAC no: Resolve lo lee a la mitad de su frecuencia y suena lento.
+    pub fn editable_audio(&self) -> bool {
+        let he = self
+            .profile
+            .as_deref()
+            .is_some_and(|p| p.to_ascii_uppercase().contains("HE"));
+        match self.codec.as_str() {
+            "aac" => !he,
+            "mp3" | "alac" => true,
+            c => c.starts_with("pcm_"),
+        }
+    }
 }
 
 /// Velocidad de fotogramas del video, según FFprobe.
@@ -268,6 +286,7 @@ pub fn parse_probe(json: &[u8]) -> Result<(Vec<Stream>, Option<f64>), String> {
                 .get("avg_frame_rate")
                 .and_then(Value::as_str)
                 .map(String::from);
+            let profile = s.get("profile").and_then(Value::as_str).map(String::from);
             Some(Stream {
                 index,
                 kind,
@@ -275,6 +294,7 @@ pub fn parse_probe(json: &[u8]) -> Result<(Vec<Stream>, Option<f64>), String> {
                 cover,
                 rate,
                 avg_rate,
+                profile,
             })
         })
         .collect();
@@ -292,7 +312,14 @@ pub fn conversion_args(container: &str, streams: &[Stream]) -> (Vec<String>, Vec
     let mut reencoded = Vec::new();
     let mut output = 0;
     for stream in streams {
-        let encoder = match handling(container, stream.kind, &stream.codec, stream.cover) {
+        // En MOV (para editores) el HE-AAC se pasa a AAC normal.
+        let codec = if container == "mov" && stream.kind == Kind::Audio && !stream.editable_audio()
+        {
+            "he-aac"
+        } else {
+            stream.codec.as_str()
+        };
+        let encoder = match handling(container, stream.kind, codec, stream.cover) {
             Handling::Drop => continue,
             Handling::Copy => None,
             Handling::Encode(encoder) => Some(encoder),
@@ -347,7 +374,24 @@ mod tests {
             cover: false,
             rate: None,
             avg_rate: None,
+            profile: None,
         }
+    }
+
+    #[test]
+    fn he_aac_is_not_for_editors() {
+        let mut he = stream(1, Kind::Audio, "aac");
+        he.profile = Some("HE-AAC".into());
+        assert!(!he.editable_audio());
+        let mut lc = stream(1, Kind::Audio, "aac");
+        lc.profile = Some("LC".into());
+        assert!(lc.editable_audio());
+        assert!(!stream(1, Kind::Audio, "opus").editable_audio());
+        let (args, reencoded) = conversion_args("mov", &[stream(0, Kind::Video, "h264"), he]);
+        assert_eq!(args.join(" "), "-map 0:0 -c:0 copy -map 0:1 -c:1 aac -b:1 192k");
+        assert_eq!(reencoded, ["AAC"]);
+        let (_, reencoded) = conversion_args("mov", &[lc]);
+        assert!(reencoded.is_empty());
     }
 
     #[test]
