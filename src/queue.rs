@@ -1059,15 +1059,31 @@ fn run_ffmpeg(
     });
     let mut reader = BufReader::new(child.stdout.take().expect("stdout con pipe"));
     let mut buf = Vec::new();
+    // Lo escrito hasta ahora: con eso se proyecta cuánto pesará al terminar.
+    let mut written: Option<f64> = None;
     while read_segment(&mut reader, &mut buf).unwrap_or(0) > 0 {
         let line = String::from_utf8_lossy(&buf);
+        if let Some(size) = line.strip_prefix("total_size=") {
+            written = size.trim().parse().ok();
+        }
         if let (Some(us), Some(total)) = (
             line.strip_prefix("out_time_us="),
             duration.filter(|d| *d > 0.0),
         ) {
             if let Ok(us) = us.trim().parse::<f64>() {
-                let percent = (us / 1_000_000.0 / total * 100.0).clamp(0.0, 100.0);
-                update(shared, id, |job| job.percent = Some(percent));
+                let seconds = us / 1_000_000.0;
+                let percent = (seconds / total * 100.0).clamp(0.0, 100.0);
+                let projected = projected_size(written, seconds, total);
+                update(shared, id, |job| {
+                    job.percent = Some(percent);
+                    if let Some(bytes) = projected {
+                        job.state = State::Processing(tf!(
+                            "{label} · ≈ {size} al terminar",
+                            label = label,
+                            size = crate::media::size_label(bytes)
+                        ));
+                    }
+                });
             }
         }
     }
@@ -1085,6 +1101,14 @@ fn run_ffmpeg(
             .trim()
             .to_string())
     }
+}
+
+/// Cuánto pesará lo que convierte FFmpeg, según lo que lleva escrito. Se
+/// espera a tener un poco (3 s o el 5 %) para que no salte al principio.
+fn projected_size(written: Option<f64>, seconds: f64, total: f64) -> Option<u64> {
+    let written = written.filter(|w| *w > 0.0)?;
+    (seconds >= 3.0_f64.min(total * 0.5) && seconds >= total * 0.05 && seconds < total)
+        .then(|| (written * total / seconds) as u64)
 }
 
 /// Aplica una línea de progreso de yt-dlp a la descarga.
@@ -1189,6 +1213,21 @@ mod tests {
             cancel: Arc::new(AtomicBool::new(false)),
             pid: None,
         }
+    }
+
+    #[test]
+    fn projects_the_final_size() {
+        assert_eq!(
+            projected_size(Some(1_000_000.0), 1.0, 60.0),
+            None,
+            "muy pronto"
+        );
+        assert_eq!(
+            projected_size(Some(5_000_000.0), 6.0, 60.0),
+            Some(50_000_000)
+        );
+        assert_eq!(projected_size(None, 30.0, 60.0), None);
+        assert_eq!(projected_size(Some(9.0), 60.0, 60.0), None, "ya terminó");
     }
 
     #[test]

@@ -601,11 +601,14 @@ impl SettingsForm {
                 usize::from(d.audio),
             ),
         ));
-        rows.push(Row::new(
-            Key::Quality,
-            tr("Calidad"),
-            Control::Choice(labels(&QUALITIES), d.quality_index()),
-        ));
+        rows.push(
+            Row::new(
+                Key::Quality,
+                tr("Calidad"),
+                Control::Choice(labels(&QUALITIES), d.quality_index()),
+            )
+            .hint(tr("Con la que abre cada video. Se mide por el lado corto: un video vertical de 1080×1920 es 1080p.")),
+        );
         rows.push(
             Row::new(
                 Key::Parallel,

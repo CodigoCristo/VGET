@@ -28,7 +28,9 @@ pub fn draw(
 ) {
     let (w, h) = (area.width, area.height);
     let width = MAX_W.min(w.saturating_sub(2));
-    let info_h = if form.info.warnings.is_empty() { 5 } else { 6 };
+    // Título, datos, enlace; el tamaño y el aviso de yt-dlp si los hay.
+    let info_h =
+        5 + u16::from(form.size_line().is_some()) + u16::from(!form.info.warnings.is_empty());
 
     // El formulario mide lo que necesita; si no entra, se desplaza.
     let content_h = layout(form, usize::from(width.saturating_sub(2))).len() as u16 + 2;
@@ -112,7 +114,12 @@ fn draw_info(frame: &mut Frame, area: Rect, form: &Form, elapsed: f64) {
     } else if let Some(duration) = &info.duration {
         facts.push(duration.clone());
     }
-    match info.max_height() {
+    match info.max_p() {
+        Some(height) if info.vertical() => facts.push(format!(
+            "{} · {}",
+            tf!("{height}p máx", height = height),
+            tr("vertical")
+        )),
         Some(height) => facts.push(tf!("{height}p máx", height = height)),
         None if !info.has_video && info.photos.is_empty() => facts.push(tr("solo audio").into()),
         None => {}
@@ -123,6 +130,9 @@ fn draw_info(frame: &mut Frame, area: Rect, form: &Form, elapsed: f64) {
         (ellipsis(&facts.join(" · "), room), TEXT, false),
         (ellipsis(&info.url, room), MUTED, false),
     ];
+    if let Some(size) = form.size_line() {
+        lines.push((ellipsis(&size, room), TEXT, false));
+    }
     if let Some(warning) = info.warnings.first() {
         lines.push((
             ellipsis(&tf!("Aviso: {warning}", warning = warning), room),

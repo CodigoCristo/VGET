@@ -44,8 +44,14 @@ pub struct Info {
 }
 
 impl Info {
-    pub fn max_height(&self) -> Option<u64> {
-        self.resolutions.first().map(|r| r.height)
+    /// La mejor resolución, en "p" (el lado corto: 1440×2560 es 1440p).
+    pub fn max_p(&self) -> Option<u64> {
+        self.resolutions.first().map(|r| r.p)
+    }
+
+    /// El video se ve parado (reels, shorts, historias).
+    pub fn vertical(&self) -> bool {
+        self.resolutions.first().is_some_and(Resolution::vertical)
     }
 
     /// El enlace apunta a un video que además está en una lista.
@@ -79,6 +85,7 @@ impl Info {
 pub struct Format {
     pub id: String,
     pub ext: String,
+    pub width: Option<u64>,
     pub height: Option<u64>,
     pub fps: Option<u64>,
     pub hdr: bool,
@@ -91,6 +98,9 @@ pub struct Format {
     pub size: Option<u64>,
     pub language: Option<String>,
     pub note: Option<String>,
+    /// Dirección directa y cabeceras que pide el sitio (para medir muestras).
+    pub url: Option<String>,
+    pub headers: Vec<(String, String)>,
 }
 
 impl Format {
@@ -103,9 +113,21 @@ impl Format {
     }
 
     /// "1080p60", o "" si es solo audio.
+    /// La resolución en "p": el lado corto, como se nombra siempre (un video
+    /// vertical de 1080×1920 es 1080p, no 1920p).
+    pub fn p(&self) -> Option<u64> {
+        if !self.has_video() {
+            return None;
+        }
+        match (self.width, self.height) {
+            (Some(w), Some(h)) if w > 0 && h > 0 => Some(w.min(h)),
+            (_, h) => h,
+        }
+    }
+
     pub fn resolution(&self) -> String {
-        match self.height {
-            Some(h) if self.has_video() => {
+        match self.p() {
+            Some(h) => {
                 let fps = self
                     .fps
                     .filter(|f| *f > 30)
@@ -137,13 +159,16 @@ impl Format {
     /// "1080p60, MP4, avc1, 4758 kbps, 4.4 MB, HDR, Español (ID 616)".
     pub fn label(&self) -> String {
         let mut parts = Vec::new();
-        if let (Some(height), true) = (self.height, self.has_video()) {
+        if let Some(p) = self.p() {
             let fps = self
                 .fps
                 .filter(|f| *f > 30)
                 .map(|f| f.to_string())
                 .unwrap_or_default();
-            parts.push(format!("{height}p{fps}"));
+            match (self.width, self.height) {
+                (Some(w), Some(h)) => parts.push(format!("{p}p{fps} {w}×{h}")),
+                _ => parts.push(format!("{p}p{fps}")),
+            }
         }
         parts.push(self.ext.to_uppercase());
         let codec = self.codec();
@@ -166,11 +191,40 @@ impl Format {
     }
 }
 
-#[derive(Clone, Debug, PartialEq)]
+/// Una resolución que ofrece el video, con lo mejor que trae en ella.
+#[derive(Clone, Debug, Default, PartialEq)]
 pub struct Resolution {
-    pub height: u64,
+    /// El lado corto: 1440×2560 es 1440p.
+    pub p: u64,
+    pub width: Option<u64>,
+    pub height: Option<u64>,
     pub fps: Option<u64>,
     pub hdr: bool,
+    /// Del mejor video en esta resolución, para estimar cuánto pesa.
+    pub kbps: Option<f64>,
+    pub bytes: Option<u64>,
+}
+
+impl Resolution {
+    pub fn vertical(&self) -> bool {
+        matches!((self.width, self.height), (Some(w), Some(h)) if h > w)
+    }
+
+    pub fn square(&self) -> bool {
+        matches!((self.width, self.height), (Some(w), Some(h)) if h == w)
+    }
+
+    /// 8K, 4K, 2K, Full HD, HD.
+    pub fn tag(&self) -> Option<&'static str> {
+        Some(match self.p {
+            p if p >= 4320 => "8K",
+            p if p >= 2160 => "4K",
+            p if p >= 1440 => "2K",
+            p if p >= 1080 => "Full HD",
+            p if p >= 720 => "HD",
+            _ => return None,
+        })
+    }
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -226,35 +280,8 @@ pub fn parse(url: &str, json: &str) -> Result<Info, String> {
         .filter(|f| text(f, "ext").as_deref() != Some("mhtml"))
         .collect();
 
-    // Una resolución por altura, con los mejores fps y si hay HDR.
+    // Las resoluciones salen de `all`, más abajo.
     let mut resolutions: Vec<Resolution> = Vec::new();
-    for format in formats.iter().filter(|f| has_codec(f, "vcodec")) {
-        let Some(height) = format.get("height").and_then(Value::as_u64) else {
-            continue;
-        };
-        let fps = format
-            .get("fps")
-            .and_then(Value::as_f64)
-            .map(|f| f.round() as u64);
-        let hdr = text(format, "dynamic_range").is_some_and(|r| r != "SDR");
-        match resolutions.iter_mut().find(|r| r.height == height) {
-            Some(r) => {
-                r.fps = r.fps.max(fps);
-                r.hdr |= hdr;
-            }
-            None => resolutions.push(Resolution { height, fps, hdr }),
-        }
-    }
-    if resolutions.is_empty() {
-        if let Some(height) = value.get("height").and_then(Value::as_u64) {
-            resolutions.push(Resolution {
-                height,
-                fps: None,
-                hdr: false,
-            });
-        }
-    }
-    resolutions.sort_by(|a, b| b.height.cmp(&a.height));
 
     // Idiomas de audio; YouTube marca la pista original en la nota del formato.
     let mut audio_tracks: Vec<AudioTrack> = Vec::new();
@@ -296,6 +323,7 @@ pub fn parse(url: &str, json: &str) -> Result<Info, String> {
         .map(|f| Format {
             id: text(f, "format_id").unwrap_or_default(),
             ext: text(f, "ext").unwrap_or_else(|| "?".into()),
+            width: f.get("width").and_then(Value::as_u64),
             height: f.get("height").and_then(Value::as_u64),
             fps: f
                 .get("fps")
@@ -311,20 +339,73 @@ pub fn parse(url: &str, json: &str) -> Result<Info, String> {
                 .or_else(|| f.get("filesize_approx").and_then(Value::as_u64)),
             language: text(f, "language"),
             note: text(f, "format_note"),
+            url: text(f, "url").filter(|u| u.starts_with("https://") || u.starts_with("http://")),
+            headers: f
+                .get("http_headers")
+                .and_then(Value::as_object)
+                .into_iter()
+                .flatten()
+                .filter_map(|(k, v)| Some((k.clone(), v.as_str()?.to_string())))
+                // Sin saltos de línea: van juntas en `-headers`.
+                .filter(|(k, v)| !(k.contains(['\r', '\n']) || v.contains(['\r', '\n'])))
+                .collect(),
         })
-        .filter(|f| !f.id.is_empty())
         .collect();
     // Video primero (mayor resolución y bitrate), luego audio (mayor bitrate).
     all.sort_by(|a, b| {
         b.has_video()
             .cmp(&a.has_video())
-            .then(b.height.cmp(&a.height))
+            .then(b.p().cmp(&a.p()))
             .then(
                 b.bitrate
                     .unwrap_or(0.0)
                     .total_cmp(&a.bitrate.unwrap_or(0.0)),
             )
     });
+
+    // Una resolución por "p" (lado corto): sus medidas, los mejores fps, si hay
+    // HDR y el video más pesado (para estimar el tamaño).
+    for format in all.iter().filter(|f| f.has_video() && f.vcodec.is_some()) {
+        // (También los sin ID: no se pueden pedir, pero dicen qué resoluciones hay.)
+        let Some(p) = format.p() else { continue };
+        match resolutions.iter_mut().find(|r| r.p == p) {
+            Some(r) => {
+                r.fps = r.fps.max(format.fps);
+                r.hdr |= format.hdr;
+                if format.bitrate.unwrap_or(0.0) > r.kbps.unwrap_or(0.0) {
+                    r.kbps = format.bitrate;
+                    r.bytes = format.size.or(r.bytes);
+                }
+                if r.width.is_none() {
+                    (r.width, r.height) = (format.width, format.height);
+                }
+            }
+            None => resolutions.push(Resolution {
+                p,
+                width: format.width,
+                height: format.height,
+                fps: format.fps,
+                hdr: format.hdr,
+                kbps: format.bitrate,
+                bytes: format.size,
+            }),
+        }
+    }
+    if resolutions.is_empty() {
+        let width = value.get("width").and_then(Value::as_u64);
+        if let Some(height) = value.get("height").and_then(Value::as_u64) {
+            resolutions.push(Resolution {
+                p: width.map_or(height, |w| w.min(height)),
+                width,
+                height: Some(height),
+                ..Resolution::default()
+            });
+        }
+    }
+    resolutions.sort_by(|a, b| b.p.cmp(&a.p));
+
+    // Sin ID no se pueden pedir a yt-dlp.
+    all.retain(|f| !f.id.is_empty());
 
     // Por nombre del idioma; los automáticos al final.
     subtitles.sort_by_key(|s| (s.automatic, !s.key.ends_with("-orig"), s.label()));
@@ -663,13 +744,13 @@ mod tests {
         assert_eq!(info.duration.as_deref(), Some("7:30"));
         assert_eq!(
             (
-                info.resolutions[0].height,
+                info.resolutions[0].p,
                 info.resolutions[0].fps,
                 info.resolutions[0].hdr
             ),
             (1080, Some(60), true)
         );
-        assert_eq!(info.resolutions[1].height, 720);
+        assert_eq!(info.resolutions[1].p, 720);
         assert_eq!(info.audio_tracks[0].label(), "Inglés (original)");
         assert_eq!(info.audio_tracks.len(), 2);
         assert_eq!(

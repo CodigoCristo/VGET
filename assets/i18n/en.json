@@ -682,5 +682,13 @@
   "No se pudo usar sudo: {e}": "Could not use sudo: {e}",
   "No se puede escribir en {0}. Mueve vget a una carpeta tuya y vuelve a intentarlo.": "Cannot write to {0}. Move vget to a folder of yours and try again.",
   "Para instalar vget v{0} en {1} hace falta permiso de administrador.": "Installing vget v{0} in {1} needs administrator permission.",
-  "vget se actualizó a v{0}. Abriendo…": "vget was updated to v{0}. Opening…"
+  "vget se actualizó a v{0}. Abriendo…": "vget was updated to v{0}. Opening…",
+  "vertical": "vertical",
+  "cuadrado": "square",
+  "Con la que abre cada video. Se mide por el lado corto: un video vertical de 1080×1920 es 1080p.": "The one each video opens with. Measured by the short side: a 1080×1920 vertical video is 1080p.",
+  "Tamaño aprox.: {size}": "Approx. size: {size}",
+  "al convertir": "when converted",
+  "{label} · ≈ {size} al terminar": "{label} · ≈ {size} when done",
+  "al convertir: midiendo…": "when converted: measuring…",
+  "medido": "measured"
 }

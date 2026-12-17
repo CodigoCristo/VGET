@@ -392,6 +392,12 @@ impl App {
 
     /// Se llama en cada cuadro.
     pub fn tick(&mut self) {
+        // Mide en segundo plano cuánto pesará la conversión elegida.
+        if matches!(self.screen, Screen::Options(_)) {
+            if let Some(form) = self.form.as_mut() {
+                form.tick_sample();
+            }
+        }
         // La versión nueva ya está bajada y revisada: vget se cierra para
         // instalarla (ver main.rs) y se vuelve a abrir.
         if matches!(self.update.get(), crate::update::State::Ready(_)) {

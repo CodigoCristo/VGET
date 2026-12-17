@@ -89,10 +89,67 @@ pub enum Field {
 
 // Opciones fijas: (valor para yt-dlp, texto).
 use crate::settings::QUALITIES;
-/// Índice de "Un solo archivo…" (el último de `QUALITIES`).
-const SINGLE: usize = QUALITIES.len() - 1;
-/// Índice de "Elegir streams exactos…" en la lista de Calidad.
-const PICK_STREAMS: usize = QUALITIES.len();
+
+/// Una opción de Calidad. En un video se arma con sus resoluciones reales; en
+/// una lista (cada video trae las suyas), con los topes de siempre.
+/// La "p" es siempre el lado corto: un reel de 1440×2560 es 1440p.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Quality {
+    Best,
+    Upto(u64),
+    /// Un solo archivo con video y audio, sin unir.
+    Single,
+    /// Elegir streams exactos.
+    Pick,
+}
+
+/// Las opciones de Calidad para este video, en orden.
+fn qualities(info: &Info) -> Vec<Quality> {
+    let mut list = vec![Quality::Best];
+    if info.playlist.is_some() || info.resolutions.is_empty() {
+        list.extend(
+            QUALITIES
+                .iter()
+                .filter_map(|(key, _)| key.parse().ok())
+                .map(Quality::Upto),
+        );
+    } else {
+        list.extend(info.resolutions.iter().map(|r| Quality::Upto(r.p)));
+    }
+    list.extend([Quality::Single, Quality::Pick]);
+    list
+}
+
+/// Estado de la medición con muestras, para la línea del tamaño.
+enum Measure {
+    Measuring,
+    Done((u64, u64)),
+}
+
+/// Audio que se copia al convertir (como `Stream::editable_audio`): AAC normal,
+/// MP3, ALAC o PCM. HE-AAC (`mp4a.40.5`, `mp4a.40.29`) y Opus se pasan a AAC.
+fn editable_audio(codec: &str) -> bool {
+    let codec = codec.to_ascii_lowercase();
+    match codec.split('.').next().unwrap_or("") {
+        "mp4a" => !matches!(codec.as_str(), "mp4a.40.5" | "mp4a.40.29"),
+        "aac" | "mp3" | "alac" => true,
+        c => c.starts_with("pcm"),
+    }
+}
+
+/// La opción que corresponde a la calidad de Ajustes: el tope más alto que no
+/// lo pasa (o la más chica si todas lo pasan).
+fn default_quality(list: &[Quality], key: &str) -> usize {
+    let found = match key {
+        "single" => list.iter().position(|q| *q == Quality::Single),
+        cap => cap.parse::<u64>().ok().and_then(|cap| {
+            list.iter()
+                .position(|q| matches!(q, Quality::Upto(p) if *p <= cap))
+                .or_else(|| list.iter().rposition(|q| matches!(q, Quality::Upto(_))))
+        }),
+    };
+    found.unwrap_or(0)
+}
 const CONTAINERS: [(&str, &str); 6] = [
     ("", "Automático, lo que dé el sitio"),
     ("mp4", "MP4, se reproduce en casi todo"),
@@ -439,6 +496,10 @@ pub struct Form {
     /// 0..4: preferencia al descargar; 4..7: convertir con FFmpeg (H.264, H.265, AV1).
     codec: usize,
     gpu_quality: u8,
+    /// Conversiones de muestra ya medidas (ver `sample.rs`).
+    pub samples: crate::sample::Samples,
+    /// Lo que se quiere medir y desde cuándo (se espera a que deje de cambiar).
+    sample_wanted: Option<(String, std::time::Instant)>,
     convert_speed: usize,
     /// Convertir con la GPU (NVENC o AMF) en vez del procesador.
     convert_gpu: bool,
@@ -511,7 +572,16 @@ pub struct Form {
 
 impl Form {
     pub fn new(info: Info, hw: hw::Info, ffmpeg_ready: bool) -> Self {
-        let defaults = crate::settings::get();
+        Self::with_defaults(info, hw, ffmpeg_ready, &crate::settings::get())
+    }
+
+    /// Con las opciones de Ajustes que se le pasan (en pruebas, sin leer disco).
+    pub fn with_defaults(
+        info: Info,
+        hw: hw::Info,
+        ffmpeg_ready: bool,
+        defaults: &crate::settings::Settings,
+    ) -> Self {
         Self {
             title: short_title(&info.title),
             hw,
@@ -531,14 +601,18 @@ impl Form {
             photo_mode: 0,
             story_quality: 0,
             mode: usize::from(!info.has_video || defaults.audio),
-            quality: defaults.quality_index(),
+            quality: default_quality(&qualities(&info), &defaults.quality),
             video_stream: None,
             audio_stream: None,
             container: 0,
             codec: 0,
             gpu_quality: 22,
+            samples: Default::default(),
+            sample_wanted: None,
             convert_speed: 1,
-            convert_gpu: false,
+            // La GPU si la hay: convierte (y mide el tamaño) mucho más rápido.
+            // Si no puede con el códec elegido, se usa el procesador.
+            convert_gpu: true,
             fps: 0,
             audio_format: 0,
             bitrate: 0,
@@ -625,8 +699,27 @@ impl Form {
         }
     }
 
+    fn quality_list(&self) -> Vec<Quality> {
+        qualities(&self.info)
+    }
+
+    fn quality_choice(&self) -> Quality {
+        self.quality_list()
+            .get(self.quality)
+            .copied()
+            .unwrap_or(Quality::Best)
+    }
+
+    #[cfg(test)]
+    fn quality_index(&self, wanted: Quality) -> usize {
+        self.quality_list()
+            .iter()
+            .position(|q| *q == wanted)
+            .unwrap_or(0)
+    }
+
     fn picking(&self) -> bool {
-        !self.audio_only() && self.quality == PICK_STREAMS
+        !self.audio_only() && self.quality_choice() == Quality::Pick
     }
 
     /// Se bajan las fotos de la publicación.
@@ -691,12 +784,267 @@ impl Form {
             .iter()
             .filter(|f| f.vcodec.is_some() && f.acodec.is_some() && f.has_video() && f.has_audio())
             .max_by(|a, b| {
-                a.height.cmp(&b.height).then(
+                a.p().cmp(&b.p()).then(
                     a.bitrate
                         .unwrap_or(0.0)
                         .total_cmp(&b.bitrate.unwrap_or(0.0)),
                 )
             })
+    }
+
+    /// Segundos que se bajan: el recorte o todo el video.
+    fn wanted_seconds(&self) -> Option<(f64, f64)> {
+        let full = self.info.duration_secs.filter(|s| *s > 0.0)?;
+        Some(if self.clip {
+            self.clip_range()
+                .ok()
+                .map_or((0.0, full), |(start, end)| (start, end - start))
+        } else {
+            (0.0, full)
+        })
+    }
+
+    /// Qué medir para la conversión elegida, con una clave que la identifica.
+    fn sample_job(&self) -> Option<crate::sample::Job> {
+        if self.is_playlist() || self.audio_only() || self.info.is_live {
+            return None;
+        }
+        // Mientras se revisa la GPU se usaría el procesador: se espera.
+        if self.convert_gpu && matches!(self.hw.status, hw::Status::Checking) {
+            return None;
+        }
+        let convert = self.convert()?;
+        let format = self.expected_streams().0?.clone();
+        format.url.as_ref()?;
+        let (start, seconds) = self.wanted_seconds()?;
+        let key = format!(
+            "{}|{:?}|{:?}|{}|{:?}|{start:.1}|{seconds:.1}",
+            format.id, convert.codec, convert.engine, convert.quality, convert.fps
+        );
+        Some(crate::sample::Job {
+            key,
+            format,
+            convert,
+            start,
+            seconds,
+        })
+    }
+
+    /// En cada cuadro: si la conversión elegida no se midió y lleva 0,3 s sin
+    /// cambiar, se mide (una a la vez).
+    pub fn tick_sample(&mut self) {
+        let Some(job) = self.sample_job() else {
+            self.sample_wanted = None;
+            return;
+        };
+        if crate::sample::get(&self.samples, &job.key).is_some() {
+            return;
+        }
+        match &self.sample_wanted {
+            Some((key, since)) if *key == job.key => {
+                if since.elapsed() >= std::time::Duration::from_millis(300)
+                    && !crate::sample::busy(&self.samples)
+                {
+                    self.sample_wanted = None;
+                    crate::sample::start(&self.samples, job);
+                }
+            }
+            _ => self.sample_wanted = Some((job.key, std::time::Instant::now())),
+        }
+    }
+
+    /// "Tamaño aprox.: 11.1 MB · al convertir ≈ 7–15 MB", bajo el enlace.
+    /// Nada en listas (cada video pesa distinto) ni sin datos para calcularlo.
+    pub fn size_line(&self) -> Option<String> {
+        if self.is_playlist() || self.only_photos() {
+            return None;
+        }
+        let full = self.info.duration_secs.filter(|s| *s > 0.0)?;
+        let seconds = if self.clip {
+            self.clip_range()
+                .ok()
+                .map_or(full, |(start, end)| end - start)
+        } else {
+            full
+        };
+        // Lo que se baja de cada stream: su tamaño (recortado si hay recorte)
+        // o su tasa de bits por los segundos.
+        let part = |f: &Format| -> Option<u64> {
+            match f.size {
+                Some(size) => Some((size as f64 * seconds / full) as u64),
+                None => Some(crate::estimate::bytes(f.bitrate?, seconds)),
+            }
+        };
+        let (video, audio) = self.expected_streams();
+        let downloaded = match (video.and_then(part), audio.and_then(part)) {
+            (None, None) => return None,
+            (v, a) => v.unwrap_or(0) + a.unwrap_or(0),
+        };
+        let mut line = tf!(
+            "Tamaño aprox.: {size}",
+            size = crate::media::size_label(downloaded)
+        );
+
+        let mut measuring = false;
+        let mut measured_ok = false;
+        let converted = if self.audio_only() {
+            // Solo audio convertido a una tasa conocida.
+            match AUDIO_FORMATS[self.audio_format].0 {
+                "wav" => Some(crate::estimate::bytes(1536.0, seconds)),
+                "mp3" | "m4a" | "opus" => {
+                    let kbps = BITRATES[self.bitrate].0.trim_end_matches('K').parse().ok();
+                    let kbps =
+                        kbps.filter(|k| *k > 0.0)
+                            .or(match AUDIO_FORMATS[self.audio_format].0 {
+                                "mp3" => Some(320.0),
+                                "opus" => Some(160.0),
+                                _ => Some(256.0),
+                            });
+                    kbps.map(|k| crate::estimate::bytes(k, seconds))
+                }
+                _ => None,
+            }
+            .map(|bytes| (bytes, bytes))
+        } else {
+            self.convert().and_then(|convert| {
+                let video = video?;
+                let (width, height) = (video.width?, video.height?);
+                let fps = convert
+                    .fps
+                    .filter(|rate| !rate.is_empty())
+                    .and_then(crate::estimate::fps)
+                    .or(video.fps.map(|f| f as f64))
+                    .unwrap_or(30.0);
+                let kbps = crate::estimate::converted_kbps(
+                    convert.codec,
+                    convert.engine,
+                    convert.quality,
+                    width,
+                    height,
+                    fps,
+                );
+                // El audio se copia si los editores lo abren; si no, AAC a 192 kbps.
+                let sound = match audio.or(video.has_audio().then_some(video)) {
+                    Some(a) if editable_audio(a.acodec.as_deref().unwrap_or("")) => {
+                        part(a).unwrap_or(0)
+                    }
+                    Some(_) => crate::estimate::bytes(192.0, seconds),
+                    None => 0,
+                };
+                // Medido con muestras: mucho más cerca que el modelo.
+                let measured = self.sample_job().and_then(|job| {
+                    match crate::sample::get(&self.samples, &job.key) {
+                        Some(crate::sample::Sample::Done(kbps)) => {
+                            Some(Measure::Done(crate::sample::range(kbps, seconds, sound)))
+                        }
+                        Some(crate::sample::Sample::Failed) => None,
+                        _ => Some(Measure::Measuring),
+                    }
+                });
+                match measured {
+                    Some(Measure::Measuring) => {
+                        measuring = true;
+                        None
+                    }
+                    Some(Measure::Done(range)) => {
+                        measured_ok = true;
+                        Some(range)
+                    }
+                    None => Some(crate::estimate::range(
+                        crate::estimate::bytes(kbps, seconds) + sound,
+                    )),
+                }
+            })
+        };
+        if measuring {
+            line.push_str(&format!(" · {}", tr("al convertir: midiendo…")));
+            return Some(line);
+        }
+        let measured = if measured_ok {
+            format!(" ({})", tr("medido"))
+        } else {
+            String::new()
+        };
+        match converted {
+            Some((low, high)) if low == high => line.push_str(&format!(
+                " · {} ≈ {}",
+                tr("al convertir"),
+                crate::media::size_label(low)
+            )),
+            Some((low, high)) => line.push_str(&format!(
+                " · {} ≈ {}{measured}",
+                tr("al convertir"),
+                crate::estimate::range_label(low, high)
+            )),
+            None => {}
+        }
+        Some(line)
+    }
+
+    /// "Mejor disponible (1440p vertical)".
+    fn best_label(&self) -> String {
+        let best = tr("Mejor disponible");
+        match self.info.resolutions.first() {
+            Some(r) if !self.is_playlist() => {
+                let shape = if r.vertical() {
+                    format!(" {}", tr("vertical"))
+                } else {
+                    String::new()
+                };
+                format!("{best} ({}p{shape})", r.p)
+            }
+            _ => best.to_string(),
+        }
+    }
+
+    /// "1440p · 1440×2560 vertical · 2K · 60 fps · ≈ 11 MB" en un video;
+    /// "Hasta 2160p (4K)" en una lista.
+    fn quality_option(&self, p: u64) -> Opt {
+        let Some(r) = self.info.resolutions.iter().find(|r| r.p == p) else {
+            let label = QUALITIES
+                .iter()
+                .find(|(key, _)| key.parse::<u64>().ok() == Some(p))
+                .map_or_else(|| format!("≤{p}p"), |(_, label)| tr(label).to_string());
+            return Opt::plain(&label);
+        };
+        let mut parts = vec![format!("{p}p")];
+        if let (Some(w), Some(h)) = (r.width, r.height) {
+            let shape = if r.vertical() {
+                format!(" {}", tr("vertical"))
+            } else if r.square() {
+                format!(" {}", tr("cuadrado"))
+            } else {
+                String::new()
+            };
+            parts.push(format!("{w}×{h}{shape}"));
+        }
+        parts.extend(r.tag().map(String::from));
+        if let Some(fps) = r.fps.filter(|f| *f > 30) {
+            parts.push(format!("{fps} fps"));
+        }
+        if r.hdr {
+            parts.push("HDR".into());
+        }
+        if let Some(bytes) = self.estimate(r) {
+            parts.push(format!("≈ {}", crate::media::size_label(bytes)));
+        }
+        Opt::plain(&parts.join(" · "))
+    }
+
+    /// Cuánto pesaría: el video de esa resolución más el mejor audio.
+    fn estimate(&self, r: &crate::media::Resolution) -> Option<u64> {
+        let seconds = self.info.duration_secs.filter(|s| *s > 0.0);
+        let bytes = |size: Option<u64>, kbps: Option<f64>| {
+            size.or_else(|| Some((kbps? * 1000.0 / 8.0 * seconds?) as u64))
+        };
+        let video = bytes(r.bytes, r.kbps)?;
+        let audio = self
+            .info
+            .audio_streams()
+            .first()
+            .and_then(|a| bytes(a.size, a.bitrate))
+            .unwrap_or(0);
+        Some(video + audio)
     }
 
     // ───────────────────────────── filas ─────────────────────────────
@@ -866,10 +1214,11 @@ impl Form {
             tr("Calidad"),
             self.choice_control(Field::Quality),
         ));
-        let max = self.info.max_height().unwrap_or(0);
-        let wanted = QUALITIES
-            .get(self.quality)
-            .and_then(|(v, _)| v.parse::<u64>().ok());
+        let max = self.info.max_p().unwrap_or(0);
+        let wanted = match self.quality_choice() {
+            Quality::Upto(p) => Some(p),
+            _ => None,
+        };
         if wanted.is_some_and(|w| max > 0 && max < w) {
             rows.push(Row::note(
                 tf!(
@@ -879,8 +1228,8 @@ impl Form {
                 Tone::Help,
             ));
         }
-        if self.quality == SINGLE {
-            let reach = match self.best_single().and_then(|f| f.height) {
+        if self.quality_choice() == Quality::Single {
+            let reach = match self.best_single().and_then(|f| f.p()) {
                 Some(h) => tf!("aquí llega a {h}p", h = h),
                 None => tr("depende de cada video").into(),
             };
@@ -1046,10 +1395,13 @@ impl Form {
         if self.picking() {
             return (find(&self.video_stream), find(&self.audio_stream));
         }
-        if self.quality == SINGLE {
+        if self.quality_choice() == Quality::Single {
             return (self.best_single(), None);
         }
-        let cap = QUALITIES[self.quality].0.parse::<u64>().ok();
+        let cap = match self.quality_choice() {
+            Quality::Upto(p) => Some(p),
+            _ => None,
+        };
         let rank = |codec: &str| match ffmpeg_codec(codec) {
             "av1" => 4,
             "vp9" => 3,
@@ -1062,12 +1414,17 @@ impl Form {
                 .get(self.codec)
                 .map_or("", |(v, _)| v.trim_start_matches("vcodec:")),
         );
-        let mut videos: Vec<&Format> = self
-            .info
-            .video_streams()
-            .into_iter()
-            .filter(|f| cap.is_none_or(|cap| f.height.is_none_or(|h| h <= cap)))
+        let all = self.info.video_streams();
+        let mut videos: Vec<&Format> = all
+            .iter()
+            .copied()
+            .filter(|f| cap.is_none_or(|cap| f.p().is_none_or(|p| p <= cap)))
             .collect();
+        // Como `-S res:N` de yt-dlp: si todo pasa el tope, el más chico.
+        if videos.is_empty() {
+            let smallest = all.iter().filter_map(|f| f.p()).min();
+            videos = all.iter().copied().filter(|f| f.p() == smallest).collect();
+        }
         videos.sort_by(|a, b| {
             fn codec(f: &Format) -> &str {
                 f.vcodec.as_deref().unwrap_or("")
@@ -1075,7 +1432,7 @@ impl Form {
             let prefer = |f: &Format| !preferred.is_empty() && ffmpeg_codec(codec(f)) == preferred;
             prefer(b)
                 .cmp(&prefer(a))
-                .then(b.height.cmp(&a.height))
+                .then(b.p().cmp(&a.p()))
                 .then(b.fps.cmp(&a.fps))
                 .then(rank(codec(b)).cmp(&rank(codec(a))))
                 .then(
@@ -1198,7 +1555,7 @@ impl Form {
         let mut source = Vec::new();
         if let Some(v) = video {
             let name = vname(v);
-            let height = v.height.map(|h| format!(" {h}p")).unwrap_or_default();
+            let height = v.p().map(|h| format!(" {h}p")).unwrap_or_default();
             source.push(if name.is_empty() {
                 format!("Video{height}")
             } else {
@@ -1776,25 +2133,34 @@ impl Form {
             ),
             Field::Mode => (plain(&[tr("Video"), tr("Solo audio")]), self.mode),
             Field::Quality => {
-                let mut options = second(&QUALITIES);
-                // Sin formatos con video y audio juntos, "un solo archivo" no tiene qué bajar.
-                if !self.is_playlist()
-                    && !self.info.formats.is_empty()
-                    && self.best_single().is_none()
-                {
-                    options[SINGLE] =
-                        Opt::new(tf!("{0} (este video no tiene)", 0 = QUALITIES[SINGLE].1))
-                            .disabled(true);
-                }
-                let reason = if self.is_playlist() {
-                    tr(" (en una lista no)")
-                } else {
-                    ""
-                };
-                options.push(
-                    Opt::new(tf!("Elegir streams exactos…{reason}", reason = reason))
-                        .disabled(self.info.formats.is_empty() || self.is_playlist()),
-                );
+                let single = QUALITIES[QUALITIES.len() - 1].1;
+                let options = self
+                    .quality_list()
+                    .into_iter()
+                    .map(|quality| match quality {
+                        Quality::Best => Opt::plain(&self.best_label()),
+                        Quality::Upto(p) => self.quality_option(p),
+                        // Sin formatos con video y audio juntos, no tiene qué bajar.
+                        Quality::Single
+                            if !self.is_playlist()
+                                && !self.info.formats.is_empty()
+                                && self.best_single().is_none() =>
+                        {
+                            Opt::new(tf!("{0} (este video no tiene)", 0 = tr(single)))
+                                .disabled(true)
+                        }
+                        Quality::Single => Opt::new(single),
+                        Quality::Pick => {
+                            let reason = if self.is_playlist() {
+                                tr(" (en una lista no)")
+                            } else {
+                                ""
+                            };
+                            Opt::new(tf!("Elegir streams exactos…{reason}", reason = reason))
+                                .disabled(self.info.formats.is_empty() || self.is_playlist())
+                        }
+                    })
+                    .collect();
                 (options, self.quality)
             }
             Field::VideoStream => {
@@ -1983,13 +2349,13 @@ impl Form {
         match field {
             Field::Mode => {
                 self.mode = index;
-                if index == 1 && self.quality == PICK_STREAMS {
+                if index == 1 && self.quality_choice() == Quality::Pick {
                     self.quality = 0;
                 }
             }
             Field::Quality => {
                 self.quality = index;
-                if index == PICK_STREAMS {
+                if self.quality_choice() == Quality::Pick {
                     // "Preferir H.264/VP9/AV1" no aplica: se queda el del stream.
                     if self.codec < CODECS.len() {
                         self.codec = 0;
@@ -2835,14 +3201,16 @@ impl Form {
             }
             parts.push(tr("streams exactos").into());
         } else {
-            parts.push(match QUALITIES[self.quality].0 {
-                "best" => self
+            parts.push(match self.quality_choice() {
+                Quality::Best | Quality::Pick => self
                     .info
-                    .max_height()
+                    .max_p()
                     .map(|h| format!("{h}p"))
                     .unwrap_or_else(|| tr("mejor").into()),
-                "single" => tr("archivo único").into(),
-                h => format!("≤{h}p"),
+                Quality::Single => tr("archivo único").into(),
+                // Un video trae esa resolución; en una lista es un tope.
+                Quality::Upto(p) if self.is_playlist() => format!("≤{p}p"),
+                Quality::Upto(p) => format!("{p}p"),
             });
         }
         if let Some(convert) = self.convert() {
@@ -2895,20 +3263,13 @@ impl Form {
                 .collect();
             Some(parts.join("+"))
         } else {
-            match QUALITIES[self.quality].0 {
-                "single" => Some("b".to_string()),
-                "best" => audio_lang
+            match self.quality_choice() {
+                Quality::Single => Some("b".to_string()),
+                // El tope va en `-S res:N` (más abajo): `res` es el lado corto,
+                // así que sirve igual para videos verticales y horizontales.
+                Quality::Best | Quality::Upto(_) | Quality::Pick => audio_lang
                     .as_ref()
                     .map(|audio| format!("bv*+{audio}/bv*+ba/b")),
-                h => {
-                    let preferred = audio_lang
-                        .as_ref()
-                        .map(|audio| format!("bv*[height<={h}]+{audio}/"))
-                        .unwrap_or_default();
-                    Some(format!(
-                        "{preferred}bv*[height<={h}]+ba/b[height<={h}] / wv*+ba/w"
-                    ))
-                }
             }
         };
         if let Some(selector) = selector {
@@ -2933,9 +3294,17 @@ impl Form {
                 c if container::converted_by_app(c) => push(&["--merge-output-format", "mkv"]),
                 c => push(&["--merge-output-format", c, "--remux-video", c]),
             }
+            // Orden de yt-dlp: primero el códec preferido, luego la resolución.
             let codec = CODECS.get(self.codec).map_or("", |(v, _)| *v);
+            let mut sort: Vec<String> = Vec::new();
             if !self.picking() && !codec.is_empty() {
-                push(&["-S", codec]);
+                sort.push(codec.to_string());
+            }
+            if let Quality::Upto(p) = self.quality_choice() {
+                sort.push(format!("res:{p}"));
+            }
+            if !sort.is_empty() {
+                push(&["-S", &sort.join(",")]);
             }
         }
 
@@ -3291,9 +3660,11 @@ mod tests {
             has_video: true,
             has_chapters: true,
             resolutions: vec![Resolution {
-                height: 1080,
+                p: 1080,
+                width: Some(1920),
+                height: Some(1080),
                 fps: Some(30),
-                hdr: false,
+                ..Resolution::default()
             }],
             audio_tracks: vec![
                 AudioTrack {
@@ -3385,7 +3756,7 @@ mod tests {
         let (text, _) = form.result();
         assert_eq!(text, "H.264 1080p + Opus → MOV · se convierte: audio a AAC");
 
-        form.choose(Field::Quality, SINGLE);
+        form.choose(Field::Quality, form.quality_index(Quality::Single));
         let (text, converts) = form.result();
         assert_eq!(
             text,
@@ -3397,20 +3768,82 @@ mod tests {
     #[test]
     fn capped_quality_and_audio_track() {
         let mut form = form();
-        form.quality = 2; // Hasta 2160p
+        form.choose(Field::Quality, form.quality_index(Quality::Upto(1080)));
         form.audio_track = 2; // Español
         let args = form.args().join(" ");
-        assert!(args.contains("-f bv*[height<=2160]+ba[language^=es]/bv*[height<=2160]+ba/b[height<=2160] / wv*+ba/w"), "{args}");
-        assert!(form
-            .rows()
-            .iter()
-            .any(|r| matches!(&r.control, Control::Note(t, _) if t.contains("llega hasta 1080p"))));
+        assert!(args.contains("-f bv*+ba[language^=es]/bv*+ba/b"), "{args}");
+        assert!(args.contains("-S res:1080"), "{args}");
+        form.choose(Field::Codec, 1); // Preferir H.264: primero el códec.
+        assert!(form.args().join(" ").contains("-S vcodec:avc,res:1080"));
+    }
+
+    /// Un reel vertical: la "p" es el lado corto y la lista trae lo que hay.
+    #[test]
+    fn vertical_video_lists_its_real_resolutions() {
+        let json = r#"{"title":"Reel","duration":35,"width":1440,"height":2560,"formats":[
+            {"format_id":"a","ext":"m4a","vcodec":"none","acodec":"mp4a.40.5","tbr":66.7},
+            {"format_id":"v720","ext":"mp4","vcodec":"av01","acodec":"none","width":720,"height":1280,"tbr":1784.5},
+            {"format_id":"v1080","ext":"mp4","vcodec":"av01","acodec":"none","width":1080,"height":1920,"tbr":2462.1},
+            {"format_id":"v1440","ext":"mp4","vcodec":"av01","acodec":"none","width":1440,"height":2560,"tbr":2468.0}]}"#;
+        let info = crate::media::parse("https://www.facebook.com/reel/1", json).unwrap();
+        assert_eq!(info.max_p(), Some(1440));
+        assert!(info.vertical());
+        let defaults = crate::settings::Settings {
+            quality: "2160".into(),
+            ..Default::default()
+        };
+        let mut form = Form::with_defaults(info, hw::Info::default(), true, &defaults);
+        let labels: Vec<String> = form
+            .options(Field::Quality)
+            .0
+            .into_iter()
+            .map(|o| o.label)
+            .collect();
+        println!("{labels:#?}");
+        assert_eq!(labels[0], "Mejor disponible (1440p vertical)");
+        assert_eq!(labels[1], "1440p · 1440×2560 vertical · 2K · ≈ 11.1 MB");
+        assert!(labels[2].starts_with("1080p · 1080×1920 vertical · Full HD"));
+        assert!(labels[3].starts_with("720p · 720×1280 vertical · HD"));
+        // "Hasta 4K" en Ajustes: el reel de 1440×2560 entra (antes bajaba 1080×1920).
+        assert_eq!(form.quality_choice(), Quality::Upto(1440));
+        assert!(form.args().join(" ").contains("-S res:1440"));
+        assert!(form.result().0.contains("1440p"), "{}", form.result().0);
+        form.choose(Field::Quality, form.quality_index(Quality::Upto(1080)));
+        assert!(form.result().0.contains("1080p"));
+        assert!(form.args().join(" ").contains("-S res:1080"));
+
+        // Tamaño bajo el enlace: lo que se baja, y un rango si se convierte.
+        form.choose(Field::Quality, form.quality_index(Quality::Upto(1440)));
+        assert_eq!(form.size_line().as_deref(), Some("Tamaño aprox.: 11.1 MB"));
+        form.hw.cpu = Codec::ALL.to_vec();
+        form.hw.status = hw::Status::Ready;
+        form.choose(Field::Codec, CODECS.len()); // Convertir a H.264
+        form.gpu_quality = 32;
+        let line = form.size_line().unwrap();
+        println!("{line}");
+        assert!(
+            line.starts_with("Tamaño aprox.: 11.1 MB · al convertir ≈ "),
+            "{line}"
+        );
+        assert!(line.ends_with(" MB"), "{line}");
+        // Con recorte, proporcional.
+        form.clip = true;
+        form.clip_start = "0".into();
+        form.clip_end = "17.5".into();
+        let clipped = form.size_line().unwrap();
+        assert!(
+            clipped.starts_with("Tamaño aprox.: 5.5 MB"),
+            "{clipped} {:?}",
+            form.clip_range()
+        );
+        assert!(editable_audio("mp4a.40.2") && !editable_audio("mp4a.40.5"));
+        assert!(!editable_audio("opus") && editable_audio("mp3"));
     }
 
     #[test]
     fn exact_streams_are_joined() {
         let mut form = form();
-        form.choose(Field::Quality, PICK_STREAMS);
+        form.choose(Field::Quality, form.quality_index(Quality::Pick));
         assert_eq!(form.args()[..2], ["-f".to_string(), "616+251".to_string()]);
         assert!(form.focusable().contains(&Field::VideoStream));
         // Se puede convertir el stream elegido; "preferir" no aplica.
@@ -3483,6 +3916,19 @@ mod tests {
         );
         assert_eq!(convert.ext, "mkv");
         assert_eq!(request.container, Some("webm"));
+    }
+
+    /// Al elegir convertir viene la GPU si puede con ese códec: convierte y mide
+    /// el tamaño mucho más rápido que el procesador.
+    #[test]
+    fn conversion_starts_on_the_gpu() {
+        let mut form = gpu_form();
+        form.choose(Field::Codec, CODECS.len()); // H.264, sin tocar "Convertir con"
+        assert!(matches!(form.convert().unwrap().engine, Engine::Gpu { .. }));
+        assert_eq!(form.options(Field::ConvertEngine).1, 1);
+        // Mientras se revisa la GPU no se mide con el procesador.
+        form.hw.status = hw::Status::Checking;
+        assert!(form.sample_job().is_none());
     }
 
     #[test]
@@ -3665,7 +4111,10 @@ mod tests {
         info.formats.clear();
         let mut form = Form::new(info, hw::Info::default(), true);
         assert!(form.clip_disabled_reason().is_some());
-        assert!(form.options(Field::Quality).0[PICK_STREAMS].disabled);
+        let pick = form.quality_index(Quality::Pick);
+        assert!(form.options(Field::Quality).0[pick].disabled);
+        // En una lista, los topes de siempre (por el lado corto).
+        assert!(form.options(Field::Quality).0[2].label.contains("2160p"));
         assert!(matches!(form.submit(false), Action::None), "asks first");
         assert!(form.notice.as_deref().unwrap().contains("24 videos"));
         let Action::Submit(request, _) = form.submit(false) else {
